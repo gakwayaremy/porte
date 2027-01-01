@@ -2,6 +2,8 @@
 
 **See the screen you're reaching for.**
 
+[Project page](https://gakwayaremy.github.io/porte/)
+
 The TV across the room, the monitor turned away from you, the computer under the
 desk: Porte puts them in one window. Click a spot on any of them and you're
 working there.
@@ -103,7 +105,7 @@ reconnected until you reopen Porte.
 | `src/mac.blood`, `mac_remote.blood` | AppKit window, ScreenCaptureKit and the Mac side of remote screens |
 | `src/keys.blood` | Mac key codes to and from the key names sent between computers |
 | `src/e2e.blood` | end-to-end check of the Linux app on a virtual two-screen display |
-| `docs/media/` | the demo, made by `scripts/make-demo.sh` and `packaging/demo` |
+| `docs/` | the project page, and in `media/` the demo made by `scripts/make-demo.sh` and `packaging/demo` |
 
 
 ## License

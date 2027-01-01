@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Porte: see the screen you're reaching for</title>
+<meta name="description" content="See your other screens in one window and click to be there. Open source, for Mac and Linux.">
+<meta property="og:title" content="Porte: see the screen you're reaching for">
+<meta property="og:description" content="See your other screens in one window and click to be there.">
+<meta property="og:image" content="https://gakwayaremy.github.io/porte/media/porte.png">
+<meta property="og:url" content="https://gakwayaremy.github.io/porte/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="media/icon.png">
+<style>
+:root{--bg:#0c0f16;--panel:#151b29;--line:#26304a;--text:#e8ebf2;--dim:#9aa4bd;--blue:#5b8cff;--mono:ui-monospace,"SF Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--text);font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1040px;margin:0 auto;padding:0 24px}
+a{color:var(--blue)}
+header{display:flex;align-items:center;justify-content:space-between;padding:20px 0}
+header .name{display:flex;align-items:center;gap:10px;font-weight:700;font-size:20px;color:var(--text);text-decoration:none}
+header img{width:34px;height:34px}
+header nav a{margin-left:22px;color:var(--dim);text-decoration:none;font-size:15px}
+header nav a:hover{color:var(--text)}
+h1{font-size:clamp(36px,6.4vw,68px);line-height:1.06;letter-spacing:-.025em;max-width:13ch}
+h2{font-size:clamp(25px,3.4vw,34px);line-height:1.2;letter-spacing:-.015em;margin-bottom:18px}
+h3{font-size:18px;margin-bottom:6px}
+section{padding:72px 0;border-top:1px solid var(--line)}
+.hero{display:grid;grid-template-columns:1fr 1.1fr;gap:48px;align-items:center;padding:40px 0 72px}
+.hero p{color:var(--dim);margin:22px 0 30px;max-width:44ch;font-size:19px}
+.btn{display:inline-block;padding:12px 22px;border-radius:8px;border:1px solid var(--line);color:var(--text);text-decoration:none;font-weight:600;margin:0 10px 10px 0}
+.btn.main{background:var(--blue);border-color:var(--blue);color:#08101f}
+a:focus-visible,video:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+
+/* The idea in one picture: click a spot in the window, arrive at that spot. */
+.scene{position:relative;aspect-ratio:10/9;container-type:inline-size}
+.mon{position:absolute;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel)}
+.board{background:#1e1f26}
+.board i{position:absolute;top:18%;height:42%;width:26%;border-radius:8%}
+.board i:nth-child(1){left:6%;background:#ff7a59}.board i:nth-child(2){left:37%;background:#4ecdc4}.board i:nth-child(3){left:68%;background:#ffd166}
+.board b{position:absolute;left:6%;right:6%;bottom:10%;height:20%;background:#3a3d4a;border-radius:6px}
+.list{background:#f4f1ea}
+.list i{position:absolute;left:12%;height:7%;border-radius:4px;background:#2f4858;opacity:.75}
+.list i:nth-child(1){top:16%;width:52%}.list i:nth-child(2){top:36%;width:68%;opacity:.3}.list i:nth-child(3){top:52%;width:58%;opacity:.3}.list i:nth-child(4){top:68%;width:63%;opacity:.3}
+.win{left:6%;top:3%;width:88%;height:52%;background:#0f1218;box-shadow:0 30px 60px -30px #000}
+.win .mon{top:18%;width:43%;aspect-ratio:16/10}
+.win .board{left:4.5%}.win .list{right:4.5%}
+.win em{position:absolute;left:0;right:0;bottom:0;height:13%;background:#1c2438;border-top:2px solid var(--blue);font:700 2.2cqw/1 var(--mono);font-style:normal;color:#fff;display:flex;align-items:center;padding-left:3%}
+.far{top:63%;width:47%;aspect-ratio:16/10}
+.far.one{left:0}.far.two{right:0}
+.cap{position:absolute;top:97.5%;font:13px var(--mono);color:var(--dim)}
+.ptr{position:absolute;width:4cqw;height:5.4cqw;background:#fff;clip-path:polygon(0 0,0 80%,26% 63%,43% 100%,62% 91%,45% 57%,75% 55%);filter:drop-shadow(0 1px 2px #000);z-index:3;left:49%;top:46%}
+.ring{position:absolute;width:7cqw;height:7cqw;margin:-3.5cqw 0 0 -3.5cqw;border:2px solid var(--blue);border-radius:50%;opacity:0;z-index:2}
+/* The spot is the same share of the way across the tile and the far screen. */
+.ptr{animation:go 8s ease-in-out infinite}
+.r1{left:28.4%;top:22.6%;animation:tap1 8s ease-out infinite}
+.r2{left:23.5%;top:73.9%;animation:tap2 8s ease-out infinite}
+@keyframes go{
+ 0%,6%{left:49%;top:46%}
+ 24%,32%{left:28.4%;top:22.6%}
+ 32.1%,56%{left:23.5%;top:73.9%}
+ 56.1%,64%{left:28.4%;top:22.6%}
+ 82%,100%{left:49%;top:46%}}
+@keyframes tap1{0%,27%{opacity:0;transform:scale(.3)}29%{opacity:1}36%,100%{opacity:0;transform:scale(1.2)}}
+@keyframes tap2{0%,32%{opacity:0;transform:scale(.3)}34%{opacity:1}43%,100%{opacity:0;transform:scale(1.4)}}
+@media (prefers-reduced-motion:reduce){.ptr,.ring{animation:none}html{scroll-behavior:auto}}
+
+video{width:100%;height:auto;display:block;border:1px solid var(--line);border-radius:12px;background:#000}
+.lead{color:var(--dim);max-width:60ch;margin-bottom:28px}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:28px}
+.cols p{color:var(--dim);font-size:16px}
+.cols>div{border-top:2px solid var(--blue);padding-top:16px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:16px}
+td,th{text-align:left;padding:12px 14px 12px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:600}
+kbd{font:13px var(--mono);background:var(--panel);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:2px 7px;white-space:nowrap}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.two>*{min-width:0}
+pre{font:14px/1.7 var(--mono);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px;overflow-x:auto;margin:12px 0}
+code{font-family:var(--mono);font-size:.9em}
+ul{padding-left:20px}li{margin-bottom:10px}
+footer{border-top:1px solid var(--line);padding:32px 0 48px;color:var(--dim);font-size:15px}
+@media (max-width:840px){.hero,.two,.cols{grid-template-columns:1fr}header nav a.opt{display:none}section{padding:52px 0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <a class="name" href="./"><img src="media/icon.png" alt="">Porte</a>
+  <nav><a class="opt" href="#demo">Demo</a><a class="opt" href="#safety">Safety</a><a href="#get">Get it</a><a href="https://github.com/gakwayaremy/porte">GitHub</a></nav>
+</header>
+<main>
+<div class="hero">
+  <div>
+    <h1>See the screen you're reaching for.</h1>
+    <p>Porte puts your other screens in one window, including another computer's. Click a spot and you're working there.</p>
+    <a class="btn main" href="#get">Get Porte</a><a class="btn" href="#demo">Watch it work</a>
+  </div>
+  <div class="scene" role="img" aria-label="A pointer clicks a screen shown inside the Porte window and arrives at the same spot on that screen.">
+    <div class="mon win">
+      <div class="mon board"><i></i><i></i><i></i><b></b></div>
+      <div class="mon list"><i></i><i></i><i></i><i></i></div>
+      <em>PORTE</em>
+    </div>
+    <div class="mon far one board"><i></i><i></i><i></i><b></b></div>
+    <div class="mon far two list"><i></i><i></i><i></i><i></i></div>
+    <span class="cap" style="left:0">screen 2</span><span class="cap" style="right:0">screen 3</span>
+    <span class="ring r1"></span><span class="ring r2"></span><span class="ptr"></span>
+  </div>
+</div>
+
+<section id="demo">
+  <h2>Thirty seconds of it</h2>
+  <p class="lead">Jump to a screen, come back, look at one on its own, then type on a second computer. Every screen in the recording is made up.</p>
+  <video src="media/porte-demo.mp4" poster="media/porte.png" width="1920" height="1080" controls muted loop playsinline preload="metadata"></video>
+</section>
+
+<section>
+  <h2>For the screens you can't easily see</h2>
+  <div class="cols">
+    <div><h3>The TV across the room</h3><p>It's your second display, and your pointer vanishes onto it. Click where you want to be instead of hunting.</p></div>
+    <div><h3>The monitor facing away</h3><p>Turned to a guest, a class or a camera. You still see it, and you can act on it.</p></div>
+    <div><h3>The computer under the desk</h3><p>Stop swapping chairs to press one button. Its screens sit next to yours, reached over SSH.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>The whole manual</h2>
+  <div class="scroll"><table>
+    <tr><th>Do</th><th>To</th></tr>
+    <tr><td>Click a tile, or press its number</td><td>jump to that screen</td></tr>
+    <tr><td><kbd>Control+Option+P</kbd> on Mac, <kbd>Ctrl+Alt+P</kbd> on Linux</td><td>come back</td></tr>
+    <tr><td>Right-click a tile, then <kbd>Esc</kbd></td><td>see one screen alone, then all again</td></tr>
+    <tr><td><kbd>T</kbd></td><td>keep the window on top</td></tr>
+    <tr><td><kbd>C</kbd></td><td>make the window compact, then restore it</td></tr>
+  </table></div>
+</section>
+
+<section>
+  <h2>Is Porte the right tool?</h2>
+  <div class="scroll"><table>
+    <tr><th>If you want to</th><th>Use</th></tr>
+    <tr><td>see your other screens and jump to a spot on one</td><td><strong>Porte</strong></td></tr>
+    <tr><td>slide one mouse between computers that all face you</td><td>Deskflow, Input Leap or Synergy</td></tr>
+    <tr><td>reach a computer across the internet</td><td>RustDesk or a VNC client</td></tr>
+  </table></div>
+</section>
+
+<section id="safety">
+  <h2>What it does with your screens</h2>
+  <p class="lead">A program that sees your screen and types for you should say exactly what it allows.</p>
+  <ul>
+    <li><strong>An open Porte is sharing.</strong> Anyone who can log in to your account over SSH can see and control your screens while it runs. Quit Porte to stop.</li>
+    <li>While someone is connected, the window title reads "Porte (being viewed)".</li>
+    <li>It listens on your own machine only. Traffic between computers travels inside SSH.</li>
+    <li>No account, no relay server, no telemetry. It writes one file, the token the two sides use to recognise each other.</li>
+    <li>macOS asks for Screen Recording and Accessibility permission. Linux asks nothing before a program reads the screen or types.</li>
+  </ul>
+</section>
+
+<section id="get">
+  <h2>Get it</h2>
+  <p class="lead">There are no ready-made downloads yet, so you build it once from source.</p>
+  <div class="two">
+    <div>
+      <h3>Linux (X11, x86_64)</h3>
+      <p>Needs Docker.</p>
+<pre>git clone https://github.com/gakwayaremy/porte
+cd porte
+./scripts/make-linux.sh
+./dist/linux/porte</pre>
+    </div>
+    <div>
+      <h3>Mac (macOS 15 or later)</h3>
+      <p>Needs <a href="https://github.com/anomalyco/blood">Blood</a> 0.0.27.</p>
+<pre>git clone https://github.com/gakwayaremy/porte
+cd porte
+./scripts/make-app.sh
+open dist/Porte.app</pre>
+    </div>
+  </div>
+  <h3 style="margin-top:28px">Add another computer</h3>
+  <p>Open Porte on it. On yours, list it by its SSH name, then open Porte. SSH has to log in without asking for a password.</p>
+<pre>mkdir -p ~/.config/porte
+echo you@other-computer >> ~/.config/porte/remotes</pre>
+</section>
+
+<section>
+  <h2>Young, and honest about it</h2>
+  <p class="lead">Porte runs on Mac and Linux with X11. There's no Windows or Wayland version, keys assume a US layout, and a computer that drops off comes back when you reopen Porte. It is written in Blood, a language still in early pre-alpha.</p>
+  <a class="btn main" href="https://github.com/gakwayaremy/porte">Read the code or report a problem</a>
+</section>
+</main>
+<footer>MIT license. Made by <a href="https://github.com/gakwayaremy">gakwayaremy</a>.</footer>
+</div>
+</body>
+</html>
