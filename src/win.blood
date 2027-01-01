@@ -1,0 +1,353 @@
+// Porte on Windows: the screens of this computer. A window of the built-in
+// STATIC class is enough, because every message wanted here arrives in the
+// queue, so no window procedure is written. Remote screens are not here yet.
+namespace porte.win
+
+pub extern service Win {
+    fn aware() -> i32 = "SetProcessDPIAware"
+    fn create(extra: u32, @ptr class: [u8], @ptr title: [u8], style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, instance: u64, param: u64) -> u64 = "CreateWindowExA"
+    fn exists(window: u64) -> i32 = "IsWindow"
+    fn minimised(window: u64) -> i32 = "IsIconic"
+    fn outer(window: u64, @ptr mut rect: [i32]) -> i32 = "GetWindowRect"
+    fn client(window: u64, @ptr mut rect: [i32]) -> i32 = "GetClientRect"
+    fn to_screen(window: u64, @ptr mut point: [i32]) -> i32 = "ClientToScreen"
+    fn validate(window: u64, rect: u64) -> i32 = "ValidateRect"
+    fn show(window: u64, how: i32) -> i32 = "ShowWindow"
+    fn place(window: u64, after: i64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn foreground(window: u64) -> i32 = "SetForegroundWindow"
+    fn window_at(point: u64) -> u64 = "WindowFromPoint"
+    fn ancestor(window: u64, which: u32) -> u64 = "GetAncestor"
+
+    fn peek(@ptr mut message: [u64], window: u64, low: u32, high: u32, remove: u32) -> i32 = "PeekMessageA"
+    fn translate(@ptr message: [u64]) -> i32 = "TranslateMessage"
+    fn dispatch(@ptr message: [u64]) -> i64 = "DispatchMessageA"
+    fn wait(count: u32, handles: u64, all: i32, milliseconds: u32, wake: u32) -> u32 = "MsgWaitForMultipleObjects"
+    fn hotkey(window: u64, id: i32, modifiers: u32, key: u32) -> i32 = "RegisterHotKey"
+    fn key_state(key: i32) -> i16 = "GetKeyState"
+    fn pointer(@ptr mut point: [i32]) -> i32 = "GetCursorPos"
+    fn warp(x: i32, y: i32) -> i32 = "SetCursorPos"
+
+    fn monitors(dc: u64, clip: u64, each: std.ffi.CFn<fn(u64, u64, u64, u64) -> i32>, data: u64) -> i32 = "EnumDisplayMonitors"
+    fn monitor_info(monitor: u64, @ptr mut info: [i32]) -> i32 = "GetMonitorInfoA"
+    fn thread() -> u32 = "GetCurrentThreadId"
+    fn post_thread(thread: u32, kind: u32, wparam: u64, lparam: i64) -> i32 = "PostThreadMessageA"
+    @c_symbol("porte_monitor")
+    fn monitor_imp() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> i32>
+
+    fn context(window: u64) -> u64 = "GetDC"
+    fn release(window: u64, dc: u64) -> i32 = "ReleaseDC"
+    fn memory(dc: u64) -> u64 = "CreateCompatibleDC"
+    fn bitmap(dc: u64, w: i32, h: i32) -> u64 = "CreateCompatibleBitmap"
+    fn select(dc: u64, object: u64) -> u64 = "SelectObject"
+    fn delete(object: u64) -> i32 = "DeleteObject"
+    fn delete_dc(dc: u64) -> i32 = "DeleteDC"
+    fn blit(to: u64, x: i32, y: i32, w: i32, h: i32, from: u64, sx: i32, sy: i32, how: u32) -> i32 = "BitBlt"
+    fn stretch(to: u64, x: i32, y: i32, w: i32, h: i32, from: u64, sx: i32, sy: i32, sw: i32, sh: i32, how: u32) -> i32 = "StretchBlt"
+    fn stretch_mode(dc: u64, mode: i32) -> i32 = "SetStretchBltMode"
+    fn brush(colour: u32) -> u64 = "CreateSolidBrush"
+    fn fill(dc: u64, @ptr rect: [i32], brush: u64) -> i32 = "FillRect"
+    fn pen(style: i32, width: i32, colour: u32) -> u64 = "CreatePen"
+    fn stock(which: i32) -> u64 = "GetStockObject"
+    fn ellipse(dc: u64, left: i32, top: i32, right: i32, bottom: i32) -> i32 = "Ellipse"
+    fn text(dc: u64, x: i32, y: i32, @ptr words: [u8], length: i32) -> i32 = "TextOutA"
+    fn ink(dc: u64, colour: u32) -> u32 = "SetTextColor"
+    fn see_through(dc: u64, mode: i32) -> i32 = "SetBkMode"
+    fn write(fd: i32, bytes: [u8]) -> i32 = "_write"
+}
+
+struct Monitor { id: u64, frame: porte.map.Rect }
+
+struct App {
+    window: u64
+    state: porte.core.State
+    tiles: Vec<porte.core.Tile>
+    done: bool = false
+}
+
+fn say(line: str) needs { Win } { let _ = Win.write(2i32, std.bytes.of_str(line)) }
+
+fn cstr(s: str) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for b in std.bytes.of_str(s) { out.push(b) }
+    out.push(0u8)
+    out
+}
+
+// Windows writes colours as blue, green, red.
+fn rgb(r: u32, g: u32, b: u32) -> u32 { r | (g << 8) | (b << 16) }
+
+fn whole(v: f64) -> i32 { if v < 0.0 { (v - 0.5).to_i32() } else { (v + 0.5).to_i32() } }
+
+// The message a monitor is handed back in.
+const MONITOR: u64 = 32769
+
+/// Windows calls this once a monitor; each is queued for `monitors` to read,
+/// since a callback has nowhere else to put it.
+@c_fn("porte_monitor")
+pub fn on_monitor(monitor: u64, dc: u64, rect: u64, thread: u64) -> i32 {
+    provide { Win } { let _ = Win.post_thread(thread.to_u32(), 32769u32, monitor, 0i64) }
+    1i32
+}
+
+/// The attached monitors, in the desktop's own pixels.
+fn monitors() -> Vec<Monitor> needs { Win } {
+    let found = Vec.new<Monitor>()
+    let _ = Win.monitors(0, 0, Win.monitor_imp(), Win.thread().to_u64())
+    let message = Vec.filled<u64>(6, 0u64)
+    while Win.peek(mut message, 0, 32769u32, 32769u32, 1u32) != 0i32 {
+        // MONITORINFO: its size, then the monitor as left, top, right, bottom.
+        let info = Vec.filled<i32>(10, 0i32)
+        info[0] = 40i32
+        if Win.monitor_info(message[2], mut info) == 0i32 { continue }
+        let frame = porte.map.Rect { x: info[1].to_f64(), y: info[2].to_f64(), w: (info[3] - info[1]).to_f64(), h: (info[4] - info[2]).to_f64() }
+        found.push(Monitor { id: found.len() + 1, frame: frame })
+    }
+    found
+}
+
+fn view_size(window: u64) -> porte.map.Point needs { Win } {
+    let r = Vec.filled<i32>(4, 0i32)
+    let _ = Win.client(window, mut r)
+    porte.map.Point { x: r[2].to_f64(), y: r[3].to_f64() }
+}
+
+fn cursor() -> porte.map.Point needs { Win } {
+    let p = Vec.filled<i32>(2, 0i32)
+    let _ = Win.pointer(mut p)
+    porte.map.Point { x: p[0].to_f64(), y: p[1].to_f64() }
+}
+
+fn world(window: u64) -> porte.core.World needs { Win } {
+    let size = view_size(window)
+    let centre = Vec.new<i32>()
+    centre.push(whole(size.x / 2.0))
+    centre.push(whole(size.y / 2.0))
+    let _ = Win.to_screen(window, mut centre)
+    let here = porte.map.Point { x: centre[0].to_f64(), y: centre[1].to_f64() }
+    let displays = Vec.new<porte.core.Display>()
+    for m in monitors() {
+        displays.push(porte.core.Display {
+            id: m.id,
+            frame: m.frame,
+            wide: m.frame.w.to_u64(),
+            high: m.frame.h.to_u64(),
+            here: porte.control.inside(m.frame, here),
+        })
+    }
+    porte.core.World { view_w: size.x, view_h: size.y, displays: move displays }
+}
+
+fn box(dc: u64, colour: u32, x: f64, y: f64, w: f64, h: f64) needs { Win } {
+    let r = Vec.new<i32>()
+    r.push(whole(x))
+    r.push(whole(y))
+    r.push(whole(x + w))
+    r.push(whole(y + h))
+    let brush = Win.brush(colour)
+    let _ = Win.fill(dc, r, brush)
+    let _ = Win.delete(brush)
+}
+
+fn words(dc: u64, colour: u32, x: f64, y: f64, line: Vec<u8>) needs { Win } {
+    let _ = Win.ink(dc, colour)
+    let _ = Win.text(dc, whole(x), whole(y), line, line.len().to_i32())
+}
+
+fn ring(dc: u64, colour: u32, x: i32, y: i32, radius: i32) needs { Win } {
+    let pen = Win.pen(0i32, 2i32, colour)
+    let old_pen = Win.select(dc, pen)
+    // 5 is the brush that fills nothing.
+    let old_brush = Win.select(dc, Win.stock(5i32))
+    let _ = Win.ellipse(dc, x - radius, y - radius, x + radius, y + radius)
+    let _ = Win.select(dc, old_brush)
+    let _ = Win.select(dc, old_pen)
+    let _ = Win.delete(pen)
+}
+
+fn draw(app: App, seen: porte.core.World) needs { Win } {
+    let wide = whole(seen.view_w)
+    let high = whole(seen.view_h)
+    if wide <= 0i32 || high <= 0i32 { return }
+    let out = Win.context(app.window)
+    let screen = Win.context(0)
+    let back = Win.memory(out)
+    let sheet = Win.bitmap(out, wide, high)
+    let old = Win.select(back, sheet)
+    box(back, rgb(15, 18, 24), 0.0, 0.0, seen.view_w, seen.view_h)
+    let _ = Win.see_through(back, 1i32)
+    // Average the pixels when shrinking, which keeps small text readable.
+    let _ = Win.stretch_mode(back, 4i32)
+    let at = cursor()
+    for t in app.tiles {
+        let _ = Win.stretch(back, whole(t.at.x), whole(t.at.y), whole(t.at.w), whole(t.at.h), screen, whole(t.frame.x), whole(t.frame.y), whole(t.frame.w), whole(t.frame.h), 13369376u32)
+        // The pointer is not part of the screen's pixels.
+        if porte.control.inside(t.frame, at) {
+            let px = whole(t.at.x + (at.x - t.frame.x) * t.at.w / t.frame.w)
+            let py = whole(t.at.y + (at.y - t.frame.y) * t.at.h / t.frame.h)
+            ring(back, 0u32, px, py, 6i32)
+            ring(back, rgb(255, 255, 255), px, py, 4i32)
+        }
+        if app.state.focused == 0 {
+            let label = std.bytes.of_str("${t.number}  Screen ${t.id}")
+            let line = Vec.new<u8>()
+            for b in label { line.push(b) }
+            box(back, 0u32, t.at.x + 8.0, t.at.y + 8.0, (line.len() * 8 + 12).to_f64(), 20.0)
+            words(back, rgb(255, 255, 255), t.at.x + 14.0, t.at.y + 10.0, line)
+        }
+    }
+    let bar = porte.status.height(app.state.focused, false, seen.view_w)
+    if bar > 0.0 {
+        let top = seen.view_h - bar
+        box(back, rgb(28, 36, 56), 0.0, top, seen.view_w, bar)
+        box(back, rgb(91, 140, 255), 0.0, top, seen.view_w, 2.0)
+        box(back, rgb(91, 140, 255), 8.0, top + 6.0, 56.0, 18.0)
+        words(back, rgb(255, 255, 255), 16.0, top + 7.0, cstr_bytes("PORTE"))
+        let line = porte.status.line(porte.core.others(seen).len(), true, app.state.on_top, false, false, false, "Ctrl+Alt+P")
+        words(back, rgb(225, 230, 240), 76.0, top + 7.0, cstr_bytes(line))
+    }
+    let _ = Win.blit(out, 0i32, 0i32, wide, high, back, 0i32, 0i32, 13369376u32)
+    let _ = Win.select(back, old)
+    let _ = Win.delete(sheet)
+    let _ = Win.delete_dc(back)
+    let _ = Win.release(0, screen)
+    let _ = Win.release(app.window, out)
+}
+
+fn cstr_bytes(s: str) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for b in std.bytes.of_str(s) { out.push(b) }
+    out
+}
+
+fn arrange(mut app: App) needs { Win } {
+    let seen = world(app.window)
+    app.state.visible = Win.minimised(app.window) == 0i32
+    let tiles = porte.core.layout(mut app.state, seen)
+    let changed = tiles.len() != app.tiles.len()
+    for i in 0..tiles.len() {
+        if !changed {
+            let a = tiles[i].at
+            let b = app.tiles[i].at
+            if tiles[i].id != app.tiles[i].id || a.x != b.x || a.y != b.y || a.w != b.w || a.h != b.h { changed = true }
+        }
+    }
+    if changed {
+        for t in tiles { say("tile ${t.id} at ${t.at.x.to_i32()} ${t.at.y.to_i32()} ${t.at.w.to_i32()} ${t.at.h.to_i32()}\n") }
+    }
+    app.tiles = tiles
+}
+
+fn jump(to: porte.map.Point) needs { Win } {
+    let x = whole(to.x)
+    let y = whole(to.y)
+    let _ = Win.warp(x, y)
+    say("jump to $x,$y\n")
+    // A POINT travels as one number: y in the high half.
+    let low = if x < 0i32 { (4294967296i64 + x.to_i64()).to_u64() } else { x.to_u64() }
+    let high = if y < 0i32 { (4294967296i64 + y.to_i64()).to_u64() } else { y.to_u64() }
+    let under = Win.window_at(low | (high << 32))
+    // 2 asks for the top level window.
+    if under != 0 { let _ = Win.foreground(Win.ancestor(under, 2u32)) }
+}
+
+fn send(mut app: App, event: porte.core.Event) needs { Win } {
+    let seen = world(app.window)
+    match porte.core.handle(mut app.state, event, seen, app.tiles) {
+        .Jump { to } => jump(to)
+        .OnTop { on } => {
+            // -1 keeps above other windows, -2 stops; 3 leaves place and size.
+            let _ = Win.place(app.window, if on { -1i64 } else { -2i64 }, 0i32, 0i32, 0i32, 0i32, 3u32)
+        }
+        .Resize { size } => {
+            // The size wanted is the inside, so add what the frame takes.
+            let r = Vec.filled<i32>(4, 0i32)
+            let _ = Win.outer(app.window, mut r)
+            let inside = view_size(app.window)
+            let wide = whole(size.x) + (r[2] - r[0]) - whole(inside.x)
+            let high = whole(size.y) + (r[3] - r[1]) - whole(inside.y)
+            // 6 leaves the position and order alone.
+            let _ = Win.place(app.window, 0i64, 0i32, 0i32, wide, high, 6u32)
+        }
+        .Control { id } => {}
+        .Nothing => {}
+    }
+    arrange(mut app)
+}
+
+fn come_back(mut app: App) needs { Win } {
+    send(mut app, .Returned { from: cursor() })
+    // 9 restores a minimised window.
+    let _ = Win.show(app.window, 9i32)
+    let size = view_size(app.window)
+    let centre = Vec.new<i32>()
+    centre.push(whole(size.x / 2.0))
+    centre.push(whole(size.y / 2.0))
+    let _ = Win.to_screen(app.window, mut centre)
+    let _ = Win.warp(centre[0], centre[1])
+    let _ = Win.foreground(app.window)
+    say("returned to viewer\n")
+}
+
+// MSG: window, kind at 8, wparam at 16, lparam at 24.
+fn hear(mut app: App, message: Vec<u64>) needs { Win } {
+    let kind = message[1] & 4294967295
+    let wparam = message[2]
+    let lparam = message[3]
+    // WM_HOTKEY
+    if kind == 786 {
+        come_back(mut app)
+        return
+    }
+    if (message[0] == app.window) && (kind == 513 || kind == 516) {
+        let x = (lparam & 65535).to_f64()
+        let y = ((lparam >> 16) & 65535).to_f64()
+        let at = porte.map.Point { x: x, y: y }
+        if kind == 513 { send(mut app, .Click { at: at }) } else { send(mut app, .Focus { at: at }) }
+        return
+    }
+    // WM_KEYDOWN
+    if kind == 256 {
+        if wparam == 27 {
+            send(mut app, .Back)
+        } else if wparam == 81 && Win.key_state(17i32) < 0i16 {
+            app.done = true
+        } else if (wparam >= 48 && wparam <= 57) {
+            send(mut app, .Key { code: wparam })
+        } else if wparam >= 65 && wparam <= 90 {
+            send(mut app, .Key { code: wparam + 32 })
+        }
+        return
+    }
+    // WM_PAINT is answered by drawing on the next turn.
+    if kind == 15 {
+        let _ = Win.validate(app.window, 0)
+        return
+    }
+    let _ = Win.translate(message)
+    let _ = Win.dispatch(message)
+}
+
+pub fn main() -> u8 {
+    provide { Win } {
+        let _ = Win.aware()
+        // A visible overlapped window that reports clicks (SS_NOTIFY).
+        let window = Win.create(0u32, cstr("STATIC"), cstr("Porte"), 282001664u32, -2147483648i32, -2147483648i32, 1200i32, 540i32, 0, 0, 0, 0)
+        if window == 0 {
+            say("Porte could not open a window.\n")
+            return 1u8
+        }
+        // Control and Alt, without repeating.
+        if Win.hotkey(window, 1i32, 16387u32, 80u32) == 0i32 { say("Ctrl+Alt+P is taken by another program\n") }
+        let app = App { window: window, state: porte.core.State.new(), tiles: Vec.new<porte.core.Tile>() }
+        let message = Vec.filled<u64>(6, 0u64)
+        loop {
+            while Win.peek(mut message, 0, 0u32, 0u32, 1u32) != 0i32 { hear(mut app, message) }
+            if app.done || Win.exists(window) == 0i32 { break }
+            arrange(mut app)
+            if app.state.visible { draw(app, world(window)) }
+            // A frame every 33 ms, sooner if something happens.
+            let _ = Win.wait(0u32, 0, 0i32, 33u32, 1279u32)
+        }
+        0u8
+    }
+}

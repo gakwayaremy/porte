@@ -5,11 +5,23 @@ cd "$(dirname "$0")/.."
 blood="${BLOOD:-$HOME/.blood/bin/blood}"
 app="dist/Porte.app"
 mkdir -p build
+# Callbacks are linked whatever the target, so the Windows file is left out of
+# the copy that gets built.
+work=build/mac
+rm -rf "$work"
+mkdir -p "$work"
+cp -R package.blood package.lock src assets "$work"
+rm "$work/src/win.blood"
 version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' package.blood)
+(
+cd "$work"
 "$blood" test
-"$blood" build porte.mac.main --release -o build/porte
+"$blood" build porte.mac.main --release -o ../porte
 if [ -n "${UNIVERSAL:-}" ]; then
-    "$blood" build porte.mac.main --release --target macos-x64 -o build/porte-x64
+    "$blood" build porte.mac.main --release --target macos-x64 -o ../porte-x64
+fi
+)
+if [ -n "${UNIVERSAL:-}" ]; then
     mv build/porte build/porte-arm64
     lipo -create build/porte-arm64 build/porte-x64 -output build/porte
 fi

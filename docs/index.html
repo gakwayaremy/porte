@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Porte: see the screen you're reaching for</title>
-<meta name="description" content="See your other screens in one window and click to be there. Open source, for Mac and Linux.">
+<meta name="description" content="See your other screens in one window and click to be there. Open source, for Mac, Linux and Windows.">
 <meta property="og:title" content="Porte: see the screen you're reaching for">
 <meta property="og:description" content="See your other screens in one window and click to be there.">
 <meta property="og:image" content="https://gakwayaremy.github.io/porte/media/porte.png">
@@ -162,7 +162,7 @@ footer{border-top:1px solid var(--line);padding:32px 0 48px;color:var(--dim);fon
 
 <section id="get">
   <h2>Get it</h2>
-  <div class="two" style="margin-bottom:32px">
+  <div class="cols" style="margin-bottom:40px">
     <div>
       <h3>Mac</h3>
       <p class="lead">macOS 15 or later, Apple silicon and Intel. Unzip and move to Applications.</p>
@@ -175,6 +175,12 @@ footer{border-top:1px solid var(--line);padding:32px 0 48px;color:var(--dim);fon
       <a class="btn main" href="https://github.com/gakwayaremy/porte/releases/latest/download/porte-linux-x86_64.tar.gz">Download for Linux</a>
 <pre>tar -xzf porte-linux-x86_64.tar.gz
 ./porte/porte</pre>
+    </div>
+    <div>
+      <h3>Windows (preview)</h3>
+      <p class="lead">Your own screens only for now. Unzip and run porte.exe.</p>
+      <a class="btn main" href="https://github.com/gakwayaremy/porte/releases/latest/download/Porte-windows-x86_64.zip">Download for Windows</a>
+      <p>SmartScreen asks first: choose "More info", then "Run anyway". Tested under Wine, not yet on a Windows PC with two monitors. Reports welcome.</p>
     </div>
   </div>
   <h3>Or build it yourself</h3>
@@ -204,7 +210,7 @@ echo you@other-computer >> ~/.config/porte/remotes</pre>
 
 <section>
   <h2>Young, and honest about it</h2>
-  <p class="lead">Porte runs on Mac and Linux with X11. There's no Windows or Wayland version, keys assume a US layout, and a computer that drops off comes back when you reopen Porte. It is written in Blood, a language still in early pre-alpha.</p>
+  <p class="lead">Porte runs on Mac, on Linux with X11 and as a preview on Windows, where it can't reach other computers yet. There's no Wayland version, keys assume a US layout, and a computer that drops off comes back when you reopen Porte. It is written in Blood, a language still in early pre-alpha.</p>
   <a class="btn main" href="https://github.com/gakwayaremy/porte">Read the code or report a problem</a>
 </section>
 </main>
