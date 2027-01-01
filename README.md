@@ -31,6 +31,15 @@ It is young. It runs on macOS 15 and Linux with X11, not yet on Windows or
 Wayland, and it is built in [Blood](https://github.com/anomalyco/blood), a
 language that is itself in early pre-alpha.
 
+## Download
+
+[Mac](https://github.com/gakwayaremy/porte/releases/latest/download/Porte-mac.zip)
+(macOS 15 or later) or
+[Linux](https://github.com/gakwayaremy/porte/releases/latest/download/porte-linux-x86_64.tar.gz)
+(X11, x86_64, Ubuntu 24.04 or Debian 12 or newer). The Mac app isn't signed with
+an Apple certificate, so allow it under System Settings, Privacy & Security after
+the first try.
+
 ## Using it
 
 | Do | To |

@@ -162,10 +162,25 @@ footer{border-top:1px solid var(--line);padding:32px 0 48px;color:var(--dim);fon
 
 <section id="get">
   <h2>Get it</h2>
-  <p class="lead">There are no ready-made downloads yet, so you build it once from source.</p>
+  <div class="two" style="margin-bottom:32px">
+    <div>
+      <h3>Mac</h3>
+      <p class="lead">macOS 15 or later, Apple silicon and Intel. Unzip and move to Applications.</p>
+      <a class="btn main" href="https://github.com/gakwayaremy/porte/releases/latest/download/Porte-mac.zip">Download for Mac</a>
+      <p>The app isn't signed with an Apple certificate. Open it once, then choose System Settings, Privacy &amp; Security, "Open Anyway".</p>
+    </div>
+    <div>
+      <h3>Linux</h3>
+      <p class="lead">X11 on x86_64: Ubuntu 24.04, Debian 12 or newer.</p>
+      <a class="btn main" href="https://github.com/gakwayaremy/porte/releases/latest/download/porte-linux-x86_64.tar.gz">Download for Linux</a>
+<pre>tar -xzf porte-linux-x86_64.tar.gz
+./porte/porte</pre>
+    </div>
+  </div>
+  <h3>Or build it yourself</h3>
   <div class="two">
     <div>
-      <h3>Linux (X11, x86_64)</h3>
+      <h3>Linux</h3>
       <p>Needs Docker.</p>
 <pre>git clone https://github.com/gakwayaremy/porte
 cd porte
@@ -173,7 +188,7 @@ cd porte
 ./dist/linux/porte</pre>
     </div>
     <div>
-      <h3>Mac (macOS 15 or later)</h3>
+      <h3>Mac</h3>
       <p>Needs <a href="https://github.com/anomalyco/blood">Blood</a> 0.0.27.</p>
 <pre>git clone https://github.com/gakwayaremy/porte
 cd porte
