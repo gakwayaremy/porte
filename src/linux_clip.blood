@@ -1,0 +1,119 @@
+// The X11 clipboard. Nothing holds the text for us there: whoever copied answers
+// each paste, so after receiving text Porte is the one that answers.
+namespace porte.linux
+
+struct Clip {
+    selection: u64 = 0
+    utf8: u64 = 0
+    targets: u64 = 0
+    /// What a password manager adds to text that should not travel.
+    secret: u64 = 0
+    /// Where asked-for text is put on our window.
+    slot: u64 = 0
+    event: u64 = 0
+    /// The last text seen or received, which is also what a paste here gets.
+    last: Vec<u8>
+}
+
+fn clip_open(d: Dpy, win: u64) -> Clip needs { X } {
+    let base = 0i32
+    let error = 0i32
+    let c = Clip { last: Vec.new<u8>() }
+    c.selection = X.atom(d, cstr("CLIPBOARD"), 0i32)
+    c.utf8 = X.atom(d, cstr("UTF8_STRING"), 0i32)
+    c.targets = X.atom(d, cstr("TARGETS"), 0i32)
+    c.secret = X.atom(d, cstr("x-kde-passwordManagerHint"), 0i32)
+    c.slot = X.atom(d, cstr("PORTE_CLIP"), 0i32)
+    if X.fixes(d, mut base, mut error) != 0 {
+        c.event = base.to_u64()
+        X.watch_selection(d, win, c.selection, 1u64)
+    }
+    c
+}
+
+/// What is in our window's slot, up to the size shared: empty when it is more,
+/// which X hands over in pieces that are not followed.
+fn slot_bytes(v: Viewer, wanted: u64) -> Vec<u8> needs { X, porte.link.Net } {
+    let kind = 0u64
+    let format = 0i32
+    let count = 0u64
+    let left = 0u64
+    let data = 0u64
+    let out = Vec.new<u8>()
+    // The length asked for is in 4 byte words; 1 deletes what was read.
+    if X.property(v.d, v.win, v.clip.slot, 0i64, 262144i64, 1i32, 0, mut kind, mut format, mut count, mut left, mut data) != 0i32 { return out }
+    if data == 0 { return out }
+    // Xlib hands 32 bit items over as longs.
+    let size = if format == 32i32 { count * 8 } else { count }
+    if kind == wanted && left == 0 && size > 0 && size <= porte.clip.LIMIT {
+        out = Vec.filled<u8>(size, 0u8)
+        let into = out.view_of_mut()
+        let _ = porte.link.Net.copy(mut into[0..size], data, size)
+    }
+    let _ = X.free_object(data)
+    out
+}
+
+/// Text arrived from another computer: paste it from here on.
+fn clip_put(mut v: Viewer, text: Vec<u8>) -> bool needs { X } {
+    if !porte.clip.fresh(mut v.clip.last, text) { return false }
+    let _ = X.own_selection(v.d, v.clip.selection, v.win, 0)
+    let _ = X.flush(v.d)
+    true
+}
+
+/// Someone copied: ask what kinds of thing it is.
+fn clip_changed(v: Viewer, e: Vec<u8>) needs { X } {
+    let owner = word(e, 48, 8)
+    if owner == 0 || owner == v.win { return }
+    let _ = X.convert(v.d, v.clip.selection, v.clip.targets, v.clip.slot, v.win, word(e, 64, 8))
+    let _ = X.flush(v.d)
+}
+
+/// An answer to what was asked. Returns text to send on, or nothing.
+fn clip_answer(mut v: Viewer, e: Vec<u8>) -> Vec<u8> needs { X, porte.link.Net } {
+    let none = Vec.new<u8>()
+    if word(e, 56, 8) == 0 { return none }
+    let target = word(e, 48, 8)
+    if target == v.clip.targets {
+        // XA_ATOM is 4.
+        let kinds = slot_bytes(v, 4)
+        for i in 0..kinds.len() / 8 {
+            if word(kinds, i * 8, 8) == v.clip.secret { return none }
+        }
+        let _ = X.convert(v.d, v.clip.selection, v.clip.utf8, v.clip.slot, v.win, word(e, 64, 8))
+        let _ = X.flush(v.d)
+        return none
+    }
+    if target != v.clip.utf8 { return none }
+    let text = slot_bytes(v, v.clip.utf8)
+    if porte.clip.fresh(mut v.clip.last, text) { text } else { none }
+}
+
+/// A program here is pasting what we were given.
+fn clip_serve(v: Viewer, e: Vec<u8>) needs { X } {
+    let requestor = word(e, 40, 8)
+    let target = word(e, 56, 8)
+    let property = word(e, 64, 8)
+    if property == 0 { property = target }
+    if target == v.clip.targets {
+        let kinds = Vec.new<u64>()
+        kinds.push(v.clip.targets)
+        kinds.push(v.clip.utf8)
+        let _ = X.set_atoms(v.d, requestor, property, 4, 32i32, 0i32, kinds, 2i32)
+    } else if target == v.clip.utf8 {
+        let _ = X.set_text(v.d, requestor, property, v.clip.utf8, 8i32, 0i32, v.clip.last, v.clip.last.len().to_i32())
+    } else {
+        property = 0
+    }
+    // The SelectionNotify that says it is done.
+    let reply = Vec.filled<u8>(192, 0u8)
+    put(mut reply, 0, 4, 31)
+    put(mut reply, 32, 8, requestor)
+    put(mut reply, 40, 8, word(e, 48, 8))
+    put(mut reply, 48, 8, target)
+    put(mut reply, 56, 8, property)
+    put(mut reply, 64, 8, word(e, 72, 8))
+    let _ = X.send(v.d, requestor, 0i32, 0i64, reply)
+    let _ = X.flush(v.d)
+}

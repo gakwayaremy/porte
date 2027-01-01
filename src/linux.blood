@@ -36,6 +36,12 @@ pub extern service X {
     fn sync(d: Dpy, discard: i32) -> i32 = "XSync"
     fn pending(d: Dpy) -> i32 = "XPending"
     fn next_event(d: Dpy, @ptr mut event: [u8]) -> i32 = "XNextEvent"
+    fn fixes(d: Dpy, mut event: i32, mut error: i32) -> i32 = "XFixesQueryExtension"
+    fn watch_selection(d: Dpy, win: u64, selection: u64, mask: u64) = "XFixesSelectSelectionInput"
+    fn own_selection(d: Dpy, selection: u64, owner: u64, time: u64) -> i32 = "XSetSelectionOwner"
+    fn convert(d: Dpy, selection: u64, target: u64, property: u64, win: u64, time: u64) -> i32 = "XConvertSelection"
+    fn set_text(d: Dpy, win: u64, property: u64, kind: u64, format: i32, mode: i32, @ptr data: [u8], count: i32) -> i32 = "XChangeProperty"
+    fn set_atoms(d: Dpy, win: u64, property: u64, kind: u64, format: i32, mode: i32, @ptr data: [u64], count: i32) -> i32 = "XChangeProperty"
     fn fd(d: Dpy) -> i32 = "XConnectionNumber"
     fn map_raised(d: Dpy, win: u64) -> i32 = "XMapRaised"
     fn resize(d: Dpy, win: u64, w: u32, h: u32) -> i32 = "XResizeWindow"
@@ -150,6 +156,7 @@ struct Viewer {
     randr_event: u64
     damage_event: u64
     monitors: Vec<Monitor>
+    clip: Clip
     dirty: bool = true
     pointer_x: f64 = -1.0
     pointer_y: f64 = -1.0
@@ -226,6 +233,7 @@ fn open() -> Option<Viewer> needs { X, Sys, std.Unsafe } {
         randr_event: randr_event.to_u64(),
         damage_event: damage_event.to_u64(),
         monitors: Vec.new<Monitor>(),
+        clip: clip_open(d, win),
     }
     read_monitors(mut v)
     let _ = X.store_name(d, win, cstr("Porte"))
@@ -527,6 +535,13 @@ fn hear(mut app: App, e: Vec<u8>) needs { X, Sys, porte.link.Net, std.Unsafe } {
         arrange(mut app)
     } else if kind == 33 {
         app.done = true
+    } else if kind == 30 {
+        clip_serve(app.v, e)
+    } else if kind == 31 {
+        let text = clip_answer(mut app.v, e)
+        if text.len() > 0 { pass_on(mut app, text) }
+    } else if app.v.clip.event != 0 && kind == app.v.clip.event {
+        clip_changed(app.v, e)
     } else if kind == app.v.randr_event {
         let _ = X.screens_changed(e)
         read_monitors(mut app.v)

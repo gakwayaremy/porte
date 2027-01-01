@@ -1,0 +1,39 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden}svg{display:block;font-family:Inter}</style>
+<!-- The room, in the same units compose.py places the screens in. -->
+<svg width="5900" height="3500" viewBox="-400 -1600 5900 3500">
+<defs>
+ <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2238"/><stop offset="1" stop-color="#3a3550"/></linearGradient>
+ <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9744a"/><stop offset="1" stop-color="#5d3a25"/></linearGradient>
+ <linearGradient id="metal" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6b7080"/><stop offset=".5" stop-color="#c4c8d2"/><stop offset="1" stop-color="#5a5f6e"/></linearGradient>
+ <radialGradient id="sun"><stop offset="0" stop-color="#ffcf8a" stop-opacity=".55"/><stop offset="1" stop-color="#ffcf8a" stop-opacity="0"/></radialGradient>
+ <filter id="soft" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="34"/></filter>
+</defs>
+<rect x="-400" y="-1600" width="5900" height="3500" fill="url(#wall)"/>
+<ellipse cx="200" cy="-700" rx="1700" ry="1300" fill="url(#sun)"/>
+<!-- shelf with the computer in the next room -->
+<rect x="1500" y="-170" width="2000" height="34" rx="8" fill="url(#wood)"/>
+<rect x="1870" y="-890" width="1260" height="735" rx="26" fill="#000" opacity=".45" filter="url(#soft)"/>
+<rect x="1872" y="-888" width="1256" height="731" rx="24" fill="#0b0c10"/>
+<path d="M1800 -170 H3200 L3160 -145 H1840Z" fill="url(#metal)"/>
+<text x="3220" y="-560" fill="#fff" font-size="66" font-weight="700">studio computer</text>
+<text x="3220" y="-475" fill="#b9bdd6" font-size="50">another room, over SSH</text>
+<!-- desk -->
+<rect x="-400" y="1120" width="5900" height="780" fill="url(#wood)"/>
+<rect x="-400" y="1120" width="5900" height="12" fill="#d69d6c"/>
+<g opacity=".14" stroke="#3a2012" stroke-width="5" fill="none"><path d="M-400 1240 C900 1215 2400 1290 5500 1230"/><path d="M-400 1420 C1500 1465 3100 1380 5500 1430"/><path d="M-400 1660 C900 1620 3000 1700 5500 1640"/></g>
+<!-- monitors: stand, shadow, frame -->
+<g id="m">
+ <ellipse cx="800" cy="1165" rx="330" ry="34" fill="#000" opacity=".4" filter="url(#soft)"/>
+ <rect x="755" y="900" width="90" height="250" fill="url(#metal)"/>
+ <rect x="590" y="1132" width="420" height="30" rx="14" fill="url(#metal)"/>
+ <rect x="-20" y="-10" width="1640" height="960" rx="34" fill="#000" opacity=".5" filter="url(#soft)"/>
+ <rect x="-28" y="-28" width="1656" height="968" rx="28" fill="#0b0c10"/>
+ <rect x="-28" y="-28" width="1656" height="968" rx="28" fill="none" stroke="#3c404d" stroke-width="3"/>
+</g>
+<use href="#m" x="1700"/><use href="#m" x="3400"/>
+<!-- mug, keyboard, mouse, plant -->
+<g transform="translate(620 1250)"><ellipse cx="80" cy="170" rx="120" ry="24" fill="#000" opacity=".35"/><path d="M0 0 H160 V140 Q160 172 128 172 H32 Q0 172 0 140Z" fill="#e8643c"/><path d="M160 30 q70 0 70 45 t-70 50" fill="none" stroke="#e8643c" stroke-width="24"/><ellipse cx="80" cy="4" rx="80" ry="16" fill="#3a2010"/><path d="M55 -30 q-30 -40 0 -75 M105 -30 q30 -40 0 -80" stroke="#fff" stroke-width="9" opacity=".35" fill="none" stroke-linecap="round"/></g>
+<g transform="translate(2000 1290)"><rect width="900" height="240" rx="30" fill="#23252e"/><g fill="#3b3e4b"><rect id="k" x="30" y="28" width="56" height="48" rx="9"/><use href="#k" x="66"/><use href="#k" x="132"/><use href="#k" x="198"/><use href="#k" x="264"/><use href="#k" x="330"/><use href="#k" x="396"/><use href="#k" x="462"/><use href="#k" x="528"/><use href="#k" x="594"/><use href="#k" x="660"/><use href="#k" x="726"/><use href="#k" x="784"/><rect x="60" y="94" width="780" height="48" rx="9"/><rect x="230" y="160" width="440" height="48" rx="9"/></g></g>
+<rect x="3020" y="1330" width="130" height="200" rx="64" fill="#e6e8ee"/>
+<g transform="translate(4600 1160)"><g fill="#3f8f5f"><ellipse cx="80" cy="-70" rx="45" ry="150" transform="rotate(-28 80 60)"/><ellipse cx="80" cy="-90" rx="48" ry="170"/><ellipse cx="80" cy="-60" rx="45" ry="140" transform="rotate(32 80 60)"/></g><path d="M0 40 H160 L135 210 H25Z" fill="#e9e1d4"/></g>
+</svg>

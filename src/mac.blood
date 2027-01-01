@@ -62,6 +62,13 @@ pub extern service Kit {
     @objc("intValue") fn int_value(n: Obj) -> i32
     @objc("unsignedIntValue") fn uint_value(n: Obj) -> u32
 
+    @objc("generalPasteboard") fn pasteboard(class: Obj) -> Obj
+    @objc("changeCount") fn change_count(board: Obj) -> i64
+    @objc("types") fn types(board: Obj) -> Option<Obj>
+    @objc("stringForType:") fn string_of(board: Obj, kind: Obj) -> Option<Obj>
+    @objc("clearContents") fn clear_contents(board: Obj) -> i64
+    @objc("setString:forType:") fn set_string(board: Obj, value: Obj, kind: Obj) -> u8
+
     @objc("sharedApplication") fn shared_app(class: Obj) -> Obj
     @objc("setActivationPolicy:") fn policy(app: Obj, policy: i64) -> u8
     @objc("finishLaunching") fn finish_launching(app: Obj)
@@ -319,6 +326,10 @@ struct App {
     watched_at: f64 = 0.0
     test_step: u64 = 0
     ticks: u64 = 0
+    /// The pasteboard's count when it was last looked at.
+    copies: i64 = 0
+    /// The last text seen or received.
+    copied: Vec<u8>
 }
 
 fn colour(r: u64, g: u64, b: u64, a: f64) -> u64 needs { CG } { CG.colour(r.to_f64() / 255.0, g.to_f64() / 255.0, b.to_f64() / 255.0, a) }
@@ -710,6 +721,7 @@ fn hear(mut a: App, event: Obj) -> bool needs { Rt, Kit, CG, porte.link.Net, obj
 fn watch(mut a: App) needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
     // Switching away (Command+Tab) swallows the releases.
     if a.state.controlling != 0 && Kit.is_active(app()) == 0u8 { let_go(mut a, a.state.controlling) }
+    look_for_copy(mut a)
     let minimised = Kit.is_minimised(a.window) != 0u8
     if Kit.is_visible(a.window) == 0u8 && !minimised && Kit.app_hidden(app()) == 0u8 {
         a.done = true
@@ -940,6 +952,9 @@ fn open() -> App needs { Rt, Kit, CG, porte.link.Net } {
         hosted: Vec.new<Hosted>(),
         mouse: Mouse.new(),
         remotes: Vec.new<porte.view.Remote>(),
+        // What was copied before Porte opened is not sent anywhere.
+        copies: Kit.change_count(pasteboard()),
+        copied: Vec.new<u8>(),
     }
 }
 

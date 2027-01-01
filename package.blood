@@ -1,6 +1,6 @@
 Package {
     name: "porte"
-    version: "0.0.34"
+    version: "0.0.39"
     entry: "porte.linux.main"
     windows: Windows { icon: "assets/icons/porte.ico", product: "Porte", description: "See your other screens and click to be there", copyright: "Copyright (c) 2027 gakwayaremy" }
     toolchain: "0.0.27"
@@ -8,7 +8,7 @@ Package {
     ffi: Ffi {
         // The Mac entry calls Objective-C selectors by name, so any symbol.
         symbols: ["*"]
-        linux: Link { libs: ["Xrandr", "Xrender", "Xdamage", "Xtst", "X11"] }
+        linux: Link { libs: ["Xrandr", "Xrender", "Xdamage", "Xtst", "Xfixes", "X11"] }
         macos: Link { frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreMedia", "CoreVideo", "IOSurface", "QuartzCore", "ScreenCaptureKit"] }
         windows: Link { libs: ["user32", "gdi32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }

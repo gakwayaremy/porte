@@ -1,0 +1,17 @@
+namespace porte.clip
+
+fn bytes(text: str) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for b in std.bytes.of_str(text) { out.push(b) }
+    out
+}
+
+test "only new text is passed on" {
+    let last = Vec.new<u8>()
+    assert !fresh(mut last, Vec.new<u8>())
+    assert fresh(mut last, bytes("one"))
+    assert !fresh(mut last, bytes("one"))
+    assert fresh(mut last, bytes("two"))
+    assert !fresh(mut last, Vec.filled<u8>(LIMIT + 1, 65u8))
+    assert last.len() == 3
+}

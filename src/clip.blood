@@ -1,0 +1,26 @@
+// Sharing what is copied, the part every system has in common. A viewer asks for
+// it by wanting a screen that cannot exist, which an older Porte ignores, so no
+// message it does not know is ever sent to it.
+namespace porte.clip
+
+pub const HELLO: u64 = 18446744073709551615
+/// Longer text than this stays where it was copied.
+pub const LIMIT: u64 = 1048576
+
+/// True when `now` is text worth passing on, and then it is the new `last`.
+/// What was just received is `last` too, so it is never sent back.
+pub fn fresh(mut last: Vec<u8>, now: Vec<u8>) -> bool {
+    if now.len() == 0 || now.len() > LIMIT { return false }
+    if now.len() == last.len() {
+        let same = true
+        for i in 0..now.len() {
+            if now[i] != last[i] {
+                same = false
+                break
+            }
+        }
+        if same { return false }
+    }
+    last = now.clone()
+    true
+}

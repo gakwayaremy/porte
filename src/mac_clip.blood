@@ -1,0 +1,47 @@
+// The Mac pasteboard. It says nothing when it changes, so its count is looked
+// at with everything else.
+namespace porte.mac
+
+const PLAIN: str = "public.utf8-plain-text"
+
+fn pasteboard() -> Obj needs { Rt, Kit } { Kit.pasteboard(class("NSPasteboard")) }
+
+/// Password managers mark what should not leave this computer.
+fn private(board: Obj) -> bool needs { Rt, Kit, CG, porte.link.Net } {
+    let .Some(kinds) = Kit.types(board) else { return false }
+    for i in 0..Kit.count(kinds) {
+        let name = std.text.from_utf8_lossy(utf8_bytes(Kit.item(kinds, i)))
+        if name == "org.nspasteboard.ConcealedType" || name == "org.nspasteboard.TransientType" { return true }
+    }
+    false
+}
+
+/// Sends what was newly copied here to the viewer and the computers viewed.
+fn look_for_copy(mut a: App) needs { Rt, Kit, CG, porte.link.Net } {
+    let board = pasteboard()
+    let count = Kit.change_count(board)
+    if count == a.copies { return }
+    a.copies = count
+    if !connected(a) || private(board) { return }
+    let .Some(value) = Kit.string_of(board, ns(PLAIN)) else { return }
+    let text = utf8_bytes(value)
+    if porte.clip.fresh(mut a.copied, text) { pass_on(mut a, text) }
+}
+
+fn pass_on(mut a: App, text: Vec<u8>) needs { porte.link.Net } {
+    let system = porte.link.System.mac()
+    porte.share.clip(system, mut a.host, text)
+    porte.view.clip(system, mut a.remotes, text)
+}
+
+/// Text from another computer is pasted here, and offered to the others.
+fn took(mut a: App, text: Vec<u8>) needs { Rt, Kit, CG, porte.link.Net } {
+    if !porte.clip.fresh(mut a.copied, text) { return }
+    let board = pasteboard()
+    let ended = text.clone()
+    ended.push(0u8)
+    let _ = Kit.clear_contents(board)
+    let _ = Kit.set_string(board, Kit.string(class("NSString"), ended), ns(PLAIN))
+    a.copies = Kit.change_count(board)
+    pass_on(mut a, text)
+}

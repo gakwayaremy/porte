@@ -1,0 +1,44 @@
+<!doctype html><meta charset="utf-8"><title>Huddle</title><link rel="stylesheet" href="base.css">
+<style>
+.win{left:40px;top:30px;right:40px;bottom:70px}
+.app{flex:1;display:flex;min-height:0}
+aside{width:250px;background:#2b1f4a;color:#cfc6ee;padding:20px 12px;font-size:16px}
+aside h2{color:#fff;font-size:19px;padding:0 10px 18px}
+aside p{padding:8px 10px;border-radius:8px}aside p.on{background:#6c4fd8;color:#fff}
+main{flex:1;display:flex;flex-direction:column;min-width:0}
+header{padding:16px 26px;border-bottom:1px solid #e7e8ef;font-size:20px;font-weight:700}
+#log{flex:1;display:flex;flex-direction:column;justify-content:flex-end;padding:12px 26px;gap:18px;overflow:hidden}
+.m{display:flex;gap:14px;font-size:19px;line-height:1.45;animation:in .35s ease-out}
+.m b{font-size:16px}.m small{color:#8a8fa3;font-weight:400;margin-left:8px}
+.a{width:44px;height:44px;flex:none;border-radius:10px;color:#fff;display:grid;place-items:center;font-weight:700;font-size:17px}
+.re{display:inline-block;margin-top:6px;padding:3px 12px;border:1px solid #6c4fd8;background:#f0edff;border-radius:20px;font-size:17px;animation:pop .4s}
+#typing{height:24px;padding:0 26px;font-size:14px;color:#8a8fa3}
+input{margin:0 26px 22px;padding:18px;font:19px Inter;border:2px solid #cbcfdc;border-radius:12px;outline:none}
+input:focus{border-color:#6c4fd8}
+#toast{position:fixed;right:64px;top:90px;width:440px;background:#fff;border-radius:14px;box-shadow:0 20px 50px #0008;padding:18px;border-left:8px solid #ff5f57;font-size:18px;transform:translateX(130%);transition:transform .45s cubic-bezier(.2,.9,.3,1.2)}
+#toast.on{transform:none}
+@keyframes in{from{opacity:0;transform:translateY(16px)}}@keyframes pop{from{transform:scale(0)}}
+</style>
+<div class="win"><div class="title"><u></u><u></u><u></u><span>Huddle</span></div><div class="app">
+<aside><h2>Marigold Coffee</h2><p># general</p><p class="on"># launch-day</p><p># orders</p><p># random</p></aside>
+<main><header># launch-day</header><div id="log"></div><div id="typing"></div><input id="in" placeholder="Message #launch-day" autocomplete="off"></main></div></div>
+<div id="toast"><b>Amara</b> in #launch-day<br>Wait! The price on the page says $18. It should be $14 🙈</div>
+<div class="bar"><i style="background:#6c4fd8"></i><i style="background:#ff8a65"></i><i style="background:#2bb3a3"></i><span class="clock">9:42</span></div>
+<script src="follow.js"></script>
+<script>
+const people = {Amara:'#e8643c', Theo:'#2b8f83', You:'#4a62d8'}
+function say(who, text, time) {
+  const m = document.createElement('div'); m.className = 'm'
+  m.innerHTML = `<div class="a" style="background:${people[who]}">${who[0]}</div><div><b>${who}<small>${time}</small></b><div></div></div>`
+  m.lastChild.lastChild.textContent = text; log.appendChild(m); return m
+}
+say('Theo', 'Beans are photographed and uploaded ☕', '9:15')
+say('Amara', 'Launch email goes out at 10 sharp.', '9:31')
+say('Theo', 'Page looks great on my phone.', '9:38')
+function on(e) {
+  if (e === 'typing') typing.textContent = 'Amara is typing…'
+  if (e === 'ping') { typing.textContent = ''; say('Amara', 'Wait! The price on the page says $18. It should be $14 🙈', '9:42'); toast.classList.add('on'); setTimeout(() => toast.classList.remove('on'), 5000) }
+  if (e === 'thanks') { const m = say('Amara', 'Just checked the live page. $14! You are a lifesaver 🎉', '9:44'); const r = document.createElement('div'); r.innerHTML = '<span class="re">🚀 3</span> <span class="re">☕ 2</span>'; m.lastChild.appendChild(r) }
+}
+document.getElementById('in').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.value) { toast.classList.remove('on'); say('You', e.target.value, '9:42'); e.target.value = '' } })
+</script>

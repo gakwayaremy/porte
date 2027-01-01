@@ -8,10 +8,11 @@ The TV across the room, the monitor turned away from you, the computer under the
 desk: Porte puts them in one window. Click a spot on any of them and you're
 working there.
 
-![Porte showing two screens and another computer](docs/media/porte-demo.gif)
+![A work morning with Porte: reply, fix a price and publish from a second computer without leaving the chair](docs/media/porte-demo.gif)
 
-[Watch the demo as a video](docs/media/porte-demo.mp4). It is recorded from
-invented screens by `./scripts/make-demo.sh`.
+[Watch the demo as a video](docs/media/porte-demo.mp4). The app and the clicks
+are real; the people and programs on the screens are invented, and the desk
+around them is drawn afterwards. `./scripts/make-demo.sh` records it.
 
 ## Is it for you?
 
@@ -60,7 +61,7 @@ a focused screen of another computer it stays, and clicking it takes you back.
 
 macOS asks for Screen Recording permission once. Reopen Porte after allowing it.
 
-Linux needs X11 with XRandR, XRender and XDamage. Wayland is not supported.
+Linux needs X11 with XRandR, XRender, XDamage and XFixes. Wayland is not supported.
 
 The Windows version is a preview: your own screens, jumping and the return
 shortcut (Ctrl+Alt+P). It has no remote screens yet. It has been tested under
@@ -82,6 +83,12 @@ A Mac being controlled asks for Accessibility permission the first time someone
 views it. Keys are carried by position and assume a US layout; Command arrives
 on Linux as Super, and Control as Control.
 
+While two computers are connected they share the clipboard: copy on one, paste
+on the other. It is text only, up to 1 MB (about 200 KB when copied on Linux).
+Entries that a password manager marks as private are not sent. On a Mac you are
+controlling from a PC keyboard, the Windows key is Command, so paste with
+Windows+V. Both computers need Porte 0.0.39 or newer.
+
 SSH has to work without a password prompt. A computer that drops off is not
 reconnected until you reopen Porte.
 
@@ -90,6 +97,8 @@ reconnected until you reopen Porte.
 - **An open Porte is sharing.** Anyone who can log in to your account over SSH
   can see and control your screens while it runs. Quit Porte to stop. While
   someone is connected the window title reads "Porte (being viewed)".
+- A connected computer receives the text you copy. Quit Porte before copying
+  something it should not get, unless your password manager marks it private.
 - Linux asks nothing before a program reads the screen or types. macOS asks for
   Screen Recording and Accessibility permission.
 - Porte listens on 127.0.0.1 only. Traffic between computers goes through SSH.
@@ -122,6 +131,7 @@ reconnected until you reopen Porte.
 | `src/share.blood`, `view.blood` | sharing this computer and viewing others, on every system |
 | `src/linux_host.blood`, `linux_remote.blood` | the X11 side of both |
 | `src/mac.blood`, `mac_remote.blood` | AppKit window, ScreenCaptureKit and the Mac side of remote screens |
+| `src/clip.blood`, `linux_clip.blood`, `mac_clip.blood` | the shared clipboard |
 | `src/keys.blood` | Mac key codes to and from the key names sent between computers |
 | `src/e2e.blood` | end-to-end check of the Linux app on a virtual two-screen display |
 | `docs/` | the project page, and in `media/` the demo made by `scripts/make-demo.sh` and `packaging/demo` |

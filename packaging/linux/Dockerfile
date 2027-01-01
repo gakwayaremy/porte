@@ -2,7 +2,7 @@ FROM ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl git clang lld llvm pkg-config file \
-    libx11-dev libxrandr-dev libxrender-dev libxdamage-dev libxtst-dev openssh-client openssh-server procps x11-utils \
+    libx11-dev libxrandr-dev libxrender-dev libxdamage-dev libxtst-dev libxfixes-dev xclip openssh-client openssh-server procps x11-utils \
     xvfb xauth openbox xdotool imagemagick x11-utils x11-xserver-utils feh \
     && rm -rf /var/lib/apt/lists/*
 RUN set -eu; \

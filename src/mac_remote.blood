@@ -184,6 +184,7 @@ fn inject(mut a: App, inputs: Vec<porte.share.Input>) needs { CG } {
                     post_event(CG.keyboard(0, code.to_u16(), if down { 1u8 } else { 0u8 }), a.mouse)
                 }
             }
+            .Clip { text } => {}
         }
     }
 }
@@ -267,7 +268,10 @@ fn readable(mut a: App, fd: i32) needs { Rt, Kit, CG, porte.link.Net, objc.Block
         reconcile(mut a)
         if a.host.trusted != viewed { arrange(mut a) }
     } else if fd == a.host.client {
-        let inputs = porte.share.receive(mut a.host)
+        let inputs = porte.share.receive(system, mut a.host)
+        for input in inputs {
+            if input is .Clip { text } { took(mut a, text.clone()) }
+        }
         inject(mut a, inputs)
         reconcile(mut a)
         if !a.host.trusted { arrange(mut a) }
@@ -277,6 +281,7 @@ fn readable(mut a: App, fd: i32) needs { Rt, Kit, CG, porte.link.Net, objc.Block
             let change = porte.view.receive(system, mut a.remotes, i)
             for id in change.drawn { draw_remote(a, id) }
             if change.news { arrange(mut a) }
+            if change.copied.len() > 0 { took(mut a, change.copied.clone()) }
         }
     }
 }

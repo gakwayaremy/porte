@@ -22,6 +22,8 @@ pub struct Host {
     wanted: Vec<Wanted>
     held_keys: Vec<u64>
     held_buttons: Vec<u64>
+    /// The viewer shares clipboards.
+    clips: bool = false
 }
 
 /// A screen this computer has, as told to a viewer.
@@ -32,6 +34,8 @@ pub enum Input {
     Pointer { id: u64, fx: u64, fy: u64 }
     Button { button: u64, down: bool }
     Key { key: u64, down: bool }
+    /// The viewer copied this.
+    Clip { text: Vec<u8> }
 }
 
 pub fn open(system: porte.link.System) -> Host needs { porte.link.Net } {
@@ -150,11 +154,12 @@ pub fn hang_up(mut host: Host) -> Vec<Input> needs { porte.link.Net } {
     host.wanted = Vec.new<Wanted>()
     host.held_keys = Vec.new<u64>()
     host.held_buttons = Vec.new<u64>()
+    host.clips = false
     releases
 }
 
 /// Reads what the viewer sent; call it when the connection is readable.
-pub fn receive(mut host: Host) -> Vec<Input> needs { porte.link.Net } {
+pub fn receive(system: porte.link.System, mut host: Host) -> Vec<Input> needs { porte.link.Net } {
     if !porte.link.fill(host.client, mut host.pending) { return hang_up(mut host) }
     let inputs = Vec.new<Input>()
     loop {
@@ -163,7 +168,12 @@ pub fn receive(mut host: Host) -> Vec<Input> needs { porte.link.Net } {
             .Broken => return hang_up(mut host)
             .Got { message, used } => {
                 porte.link.drop_front(mut host.pending, used)
+                let shared = host.clips
                 hear(mut host, message, mut inputs)
+                // Answer, so the viewer knows it may send too.
+                if host.clips && !shared {
+                    porte.link.queue(system, host.client, mut host.out, .Clip { text: Vec.new<u8>() })
+                }
             }
         }
     }
@@ -179,7 +189,14 @@ fn same(a: Vec<u8>, b: Vec<u8>) -> bool {
 
 fn hear(mut host: Host, message: porte.wire.Message, mut inputs: Vec<Input>) {
     match message {
+        .Clip { text } => {
+            if host.clips && text.len() > 0 && text.len() <= porte.clip.LIMIT { inputs.push(.Clip { text: text.clone() }) }
+        }
         .Want { id, wide, high } => {
+            if id == porte.clip.HELLO {
+                host.clips = true
+                return
+            }
             let kept = Vec.new<Wanted>()
             for w in host.wanted {
                 if w.id != id { kept.push(w.clone()) }
@@ -215,6 +232,12 @@ pub fn hold(mut held: Vec<u64>, code: u64, down: bool) {
     }
     if down { kept.push(code) }
     held = kept
+}
+
+/// Passes on what was copied here.
+pub fn clip(system: porte.link.System, mut host: Host, text: Vec<u8>) needs { porte.link.Net } {
+    if host.client < 0i32 || !host.clips { return }
+    porte.link.queue(system, host.client, mut host.out, .Clip { text: text.clone() })
 }
 
 /// Sends what of `now`, the pixels of the `i`th wanted screen, is new.

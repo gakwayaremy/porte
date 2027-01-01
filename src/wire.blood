@@ -22,6 +22,8 @@ pub enum Message {
     Button { button: u64, down: bool }
     /// `key` is an X11 keysym; each system translates to its own codes.
     Key { key: u64, down: bool }
+    /// Text copied on one side. An empty one only says clipboards are shared.
+    Clip { text: Vec<u8> }
 }
 
 /// A rectangle of 32 bit pixels, compressed.
@@ -124,6 +126,10 @@ pub fn encode(message: Message) -> Vec<u8> {
             put(mut body, 1, if down { 1 } else { 0 })
             8
         }
+        .Clip { text } => {
+            put_all(mut body, text)
+            11
+        }
     }
     let out = Vec.new<u8>()
     put(mut out, 4, body.len() + 1)
@@ -190,6 +196,7 @@ pub fn decode(data: Vec<u8>) -> Next {
             let key = take(data, mut r, 4)
             .Key { key: key, down: take(data, mut r, 1) != 0 }
         }
+        11 => .Clip { text: take_all(data, mut r) }
         _ => return .Broken
     }
     if r.bad || r.at != used { return .Broken }

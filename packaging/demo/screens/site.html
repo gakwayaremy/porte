@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><title>Pagecraft</title><link rel="stylesheet" href="base.css">
+<style>
+.win{left:30px;top:30px;right:30px;bottom:70px}
+.app{flex:1;display:flex;min-height:0}
+.form{width:350px;padding:24px;background:#f7f8fb;border-right:1px solid #e1e3ec;display:flex;flex-direction:column;gap:8px}
+label{font-size:13px;font-weight:700;color:#737a90;text-transform:uppercase;margin-top:14px}
+input{padding:13px;font:18px Inter;border:2px solid #cbcfdc;border-radius:10px;outline:none;width:100%}
+input:focus{border-color:#e8643c;box-shadow:0 0 0 5px #e8643c33}
+.saved{margin-top:auto;font-size:15px;color:#737a90}
+.page{flex:1;background:#fdf6ec;padding:34px 40px;position:relative;color:#3a2618}
+nav{display:flex;justify-content:space-between;font-weight:800;font-size:22px}nav span{font-weight:500;font-size:16px;opacity:.7}
+h1{font-size:52px;line-height:1.05;margin:48px 0 16px;width:390px;letter-spacing:-1px}
+.page p{font-size:18px;width:370px;line-height:1.5;opacity:.8}
+.price{margin:28px 0 20px;font-size:64px;font-weight:900;color:#c8512b;display:inline-block;border-radius:10px;padding:0 6px}
+.price small{font-size:20px;color:#3a2618;font-weight:500}
+.price.new{animation:flash 1.6s}
+@keyframes flash{0%{background:#ffe07a;transform:scale(1.25)}70%{background:#ffe07a}100%{background:transparent;transform:none}}
+.btn{display:table;background:#3a2618;color:#fff;padding:16px 34px;border-radius:40px;font-weight:700;font-size:18px}
+.bag{position:absolute;right:56px;top:150px;width:230px;height:330px;border-radius:24px 24px 40px 40px;background:linear-gradient(160deg,#e8853c,#a8401f);box-shadow:0 34px 44px #3a261855;display:grid;place-items:center;color:#fff;text-align:center;font-weight:900;font-size:30px;line-height:1.2}
+.bag:before{content:"";position:absolute;top:-22px;left:16px;right:16px;height:34px;background:#8d3319;border-radius:10px}
+</style>
+<div class="win"><div class="title"><u></u><u></u><u></u><span>Pagecraft: launch page</span></div><div class="app">
+<div class="form"><label>Headline</label><input value="Fresh beans, monthly."><label>Price per month</label><input id="price" value="$18"><label>Button</label><input value="Join the club"><div class="saved" id="saved">Draft · not published</div></div>
+<div class="page"><nav>Marigold<span>Beans · Brew guides · Sign in</span></nav><h1>Fresh beans, monthly.</h1><p>Roasted on Monday, at your door by Thursday. Skip or cancel any time.</p><div class="price" id="shown">$18<small> / month</small></div><div class="btn">Join the club</div><div class="bag">MARIGOLD<br>☕<br>CLUB</div></div></div></div>
+<div class="bar"><i style="background:#e8643c"></i><i style="background:#4a62d8"></i><i style="background:#2bb3a3"></i><span class="clock">9:42</span></div>
+<script src="follow.js"></script>
+<script>
+let timer
+price.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { shown.firstChild.textContent = price.value; shown.classList.add('new'); saved.textContent = 'Saved · ready to publish' }, 250) })
+function on(e) { if (e === 'published') saved.textContent = '✅ Live now' }
+</script>

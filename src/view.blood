@@ -30,6 +30,8 @@ pub struct Remote {
     screens: Vec<Screen>
     held_keys: Vec<u64>
     held_buttons: Vec<u64>
+    /// The other side shares clipboards.
+    clips: bool = false
 }
 
 pub const REMOTE: u64 = 1099511627776
@@ -77,8 +79,10 @@ pub fn connect(system: porte.link.System) -> Vec<Remote> needs { porte.link.Net 
 }
 
 fn tunnel(system: porte.link.System, name: str, port: u64) -> Option<Remote> needs { porte.link.Net } {
-    // The first line is our own ssh process, so it can be stopped later.
-    let command = "echo $$$$; exec ssh -o BatchMode=yes -o ConnectTimeout=8 -o ExitOnForwardFailure=yes -L 127.0.0.1:$port:127.0.0.1:${porte.link.PORT} $name 'cat .config/porte/token; echo; exec sleep 86400'"
+    // The first line is our own ssh process, so it can be stopped later. The
+    // shell stays to stop it should Porte be killed, which would otherwise leave
+    // the tunnel holding the port.
+    let command = "ssh -o BatchMode=yes -o ConnectTimeout=8 -o ExitOnForwardFailure=yes -L 127.0.0.1:$port:127.0.0.1:${porte.link.PORT} $name 'cat .config/porte/token; echo; exec sleep 86400' & s=$$!; echo $$s; while kill -0 $$PPID 2>/dev/null && kill -0 $$s 2>/dev/null; do sleep 1; done; kill $$s 2>/dev/null"
     let pipe = porte.link.Net.open(porte.link.cstr(command), porte.link.cstr("r"))
     if pipe == 0 { return .None }
     let pid = number(porte.link.read_line(pipe)).to_i32()
@@ -185,11 +189,13 @@ pub struct Change {
     news: bool = false
     /// Ids of the screens that have a new picture.
     drawn: Vec<u64>
+    /// Text copied over there, to be put on the clipboard here.
+    copied: Vec<u8>
 }
 
 /// Reads what one computer sent; call it when its connection is readable.
 pub fn receive(system: porte.link.System, mut remotes: Vec<Remote>, i: u64) -> Change needs { porte.link.Net } {
-    let change = Change { drawn: Vec.new<u64>() }
+    let change = Change { drawn: Vec.new<u64>(), copied: Vec.new<u8>() }
     if !porte.link.fill(remotes[i].fd, mut remotes[i].pending) {
         porte.link.say("lost ${remotes[i].name}\n")
         drop(mut remotes[i])
@@ -227,6 +233,7 @@ pub fn receive(system: porte.link.System, mut remotes: Vec<Remote>, i: u64) -> C
                     remotes[i].proven = true
                     let answer = porte.share.proof(remotes[i].token, porte.share.VIEWER_SIDE, remotes[i].asked, told)
                     porte.link.queue(system, remotes[i].fd, mut remotes[i].out, .Answer { proof: answer })
+                    porte.link.queue(system, remotes[i].fd, mut remotes[i].out, .Want { id: porte.clip.HELLO, wide: 0, high: 0 })
                     continue
                 }
                 match message {
@@ -250,12 +257,24 @@ pub fn receive(system: porte.link.System, mut remotes: Vec<Remote>, i: u64) -> C
                         }
                         porte.link.queue(system, remotes[i].fd, mut remotes[i].out, .Seen { id: id })
                     }
+                    .Clip { text } => {
+                        if text.len() == 0 { remotes[i].clips = true }
+                        else if text.len() <= porte.clip.LIMIT { change.copied = text.clone() }
+                    }
                     _ => {}
                 }
             }
         }
     }
     change
+}
+
+/// Passes on what was copied here, to every computer that shares clipboards.
+pub fn clip(system: porte.link.System, mut remotes: Vec<Remote>, text: Vec<u8>) needs { porte.link.Net } {
+    for i in 0..remotes.len() {
+        if remotes[i].fd < 0i32 || !remotes[i].clips { continue }
+        porte.link.queue(system, remotes[i].fd, mut remotes[i].out, .Clip { text: text.clone() })
+    }
 }
 
 /// The remote a controlled screen belongs to.

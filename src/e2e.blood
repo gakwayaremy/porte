@@ -347,8 +347,30 @@ fn remote(mut run: Run) needs { Shell } {
     wait(1000)
     let again = remote_tile()
     check(mut run, "and clicking the bar leaves focus", again.w == small.w && again.h == small.h, "${again.w}x${again.h}")
+    // Both apps are still connected: what is copied on one is pasted on the other.
+    let _ = sh("printf 'from this computer' | xclip -selection clipboard >/dev/null 2>&1")
+    wait(1200)
+    let there = sh("DISPLAY=:98 timeout 3 xclip -o -selection clipboard")
+    check(mut run, "text copied here is pasted there", has(there, "from this computer"), "xclip")
+    let _ = sh("printf 'from the other one' | DISPLAY=:98 xclip -selection clipboard >/dev/null 2>&1")
+    wait(1200)
+    let here = sh("timeout 3 xclip -o -selection clipboard")
+    check(mut run, "and text copied there is pasted here", has(here, "from the other one"), "xclip")
+    // About 200 KB, near the most X passes in one piece.
+    let _ = sh("head -c 150000 /dev/urandom | base64 -w0 > /tmp/long.txt; xclip -selection clipboard /tmp/long.txt >/dev/null 2>&1")
+    wait(2000)
+    let long = sh("DISPLAY=:98 timeout 3 xclip -o -selection clipboard | cmp - /tmp/long.txt && echo same")
+    check(mut run, "long text arrives whole", has(long, "same"), "cmp")
+    let _ = sh("printf 'hunter2' | xclip -selection clipboard -t x-kde-passwordManagerHint >/dev/null 2>&1")
+    wait(1200)
+    let kept = sh("DISPLAY=:98 timeout 3 xclip -o -selection clipboard | wc -c")
+    check(mut run, "a password manager's copy stays here", numbers(kept, 0).len() > 0 && numbers(kept, 0)[0] > 100000, "the long text is still there")
+    let _ = sh("pkill -x xclip")
     let _ = sh("pkill -f 'porte$$'")
-    wait(500)
+    // Killed, not quit: the tunnel must not be left holding the port.
+    wait(2500)
+    let tunnels = numbers(sh("pgrep -fc '^ssh -o BatchMode'"), 0)
+    check(mut run, "a killed Porte leaves no tunnel behind", tunnels.len() > 0 && tunnels[0] == 0, "ssh processes")
     check(mut run, "no X errors on either side", !has(sh("cat /tmp/far.log /tmp/viewer.log"), "x11 error"), "logs")
 }
 

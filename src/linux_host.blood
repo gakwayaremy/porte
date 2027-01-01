@@ -10,6 +10,18 @@ fn offers(v: Viewer) -> Vec<porte.share.Offer> {
     out
 }
 
+/// Sends copied text to the viewer and to every computer being viewed.
+fn pass_on(mut app: App, text: Vec<u8>) needs { porte.link.Net } {
+    let system = porte.link.System.linux()
+    porte.share.clip(system, mut app.host, text)
+    porte.view.clip(system, mut app.remotes, text)
+}
+
+/// Text from one computer is pasted here, and offered to the others.
+fn took(mut app: App, text: Vec<u8>) needs { X, porte.link.Net } {
+    if clip_put(mut app.v, text) { pass_on(mut app, text) }
+}
+
 fn inject(v: Viewer, inputs: Vec<porte.share.Input>) needs { X } {
     for input in inputs {
         match input {
@@ -28,6 +40,7 @@ fn inject(v: Viewer, inputs: Vec<porte.share.Input>) needs { X } {
                 let code = X.keycode(v.d, key)
                 if code != 0u8 { let _ = X.fake_key(v.d, code.to_u32(), if down { 1i32 } else { 0i32 }, 0) }
             }
+            .Clip { text } => {}
         }
     }
     let _ = X.flush(v.d)
@@ -69,7 +82,10 @@ fn readable(mut app: App, fd: i32) needs { X, Sys, porte.link.Net, std.Unsafe } 
         let releases = porte.share.greet(system, mut app.host, offers(app.v))
         inject(app.v, releases)
     } else if fd == app.host.client {
-        let inputs = porte.share.receive(mut app.host)
+        let inputs = porte.share.receive(system, mut app.host)
+        for input in inputs {
+            if input is .Clip { text } { took(mut app, text.clone()) }
+        }
         inject(app.v, inputs)
     } else {
         for i in 0..app.remotes.len() {
@@ -77,6 +93,7 @@ fn readable(mut app: App, fd: i32) needs { X, Sys, porte.link.Net, std.Unsafe } 
             let change = porte.view.receive(system, mut app.remotes, i)
             if change.drawn.len() > 0 { app.v.dirty = true }
             if change.news { arrange(mut app) }
+            if change.copied.len() > 0 { took(mut app, change.copied.clone()) }
         }
     }
     // The window says so while someone is looking.
