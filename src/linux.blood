@@ -1,0 +1,628 @@
+// X11 in Blood. XRender scales each monitor out of the root window inside the X
+// server, so no pixels pass through this process, and XDamage means a still
+// screen costs nothing.
+namespace porte.linux
+
+@repr(transparent) @derive(Copy)
+pub struct Dpy { priv raw: u64 }
+
+@repr(C) @derive(Copy)
+pub struct MonitorInfo { name: u64, primary: i32, automatic: i32, noutput: i32, x: i32, y: i32, width: i32, height: i32, mwidth: i32, mheight: i32, outputs: u64 }
+
+pub extern service X {
+    fn open(name: Option<std.ffi.CStr>) -> Option<Dpy> = "XOpenDisplay"
+    fn root(d: Dpy) -> u64 = "XDefaultRootWindow"
+    fn screen(d: Dpy) -> i32 = "XDefaultScreen"
+    fn visual(d: Dpy, screen: i32) -> u64 = "XDefaultVisual"
+    fn depth(d: Dpy, screen: i32) -> u32 = "XDefaultDepth"
+    fn create_window(d: Dpy, parent: u64, x: i32, y: i32, w: u32, h: u32, border: u32, border_ink: u64, back: u64) -> u64 = "XCreateSimpleWindow"
+    fn store_name(d: Dpy, win: u64, @ptr name: [u8]) -> i32 = "XStoreName"
+    fn atom(d: Dpy, @ptr name: [u8], only_existing: i32) -> u64 = "XInternAtom"
+    fn atom_name(d: Dpy, atom: u64) -> Option<std.ffi.Ptr<u8>> = "XGetAtomName"
+    fn free(p: std.ffi.Ptr<u8>) -> i32 = "XFree"
+    fn protocols(d: Dpy, win: u64, @ptr atoms: [u64], count: i32) -> i32 = "XSetWMProtocols"
+    fn size_hints(d: Dpy, win: u64, @ptr hints: [u8]) = "XSetWMNormalHints"
+    fn select_input(d: Dpy, win: u64, mask: i64) -> i32 = "XSelectInput"
+    fn create_gc(d: Dpy, drawable: u64, mask: u64, values: u64) -> u64 = "XCreateGC"
+    fn no_exposures(d: Dpy, gc: u64, on: i32) -> i32 = "XSetGraphicsExposures"
+    fn ink(d: Dpy, gc: u64, pixel: u64) -> i32 = "XSetForeground"
+    fn fill(d: Dpy, drawable: u64, gc: u64, x: i32, y: i32, w: u32, h: u32) -> i32 = "XFillRectangle"
+    fn arc(d: Dpy, drawable: u64, gc: u64, x: i32, y: i32, w: u32, h: u32, from: i32, sweep: i32) -> i32 = "XFillArc"
+    fn string(d: Dpy, drawable: u64, gc: u64, x: i32, y: i32, @ptr text: [u8], len: i32) -> i32 = "XDrawString"
+    fn pixmap(d: Dpy, drawable: u64, w: u32, h: u32, depth: u32) -> u64 = "XCreatePixmap"
+    fn free_pixmap(d: Dpy, pixmap: u64) -> i32 = "XFreePixmap"
+    fn copy_area(d: Dpy, from: u64, to: u64, gc: u64, sx: i32, sy: i32, w: u32, h: u32, dx: i32, dy: i32) -> i32 = "XCopyArea"
+    fn flush(d: Dpy) -> i32 = "XFlush"
+    fn sync(d: Dpy, discard: i32) -> i32 = "XSync"
+    fn pending(d: Dpy) -> i32 = "XPending"
+    fn next_event(d: Dpy, @ptr mut event: [u8]) -> i32 = "XNextEvent"
+    fn fd(d: Dpy) -> i32 = "XConnectionNumber"
+    fn map_raised(d: Dpy, win: u64) -> i32 = "XMapRaised"
+    fn resize(d: Dpy, win: u64, w: u32, h: u32) -> i32 = "XResizeWindow"
+    fn send(d: Dpy, win: u64, propagate: i32, mask: i64, @ptr event: [u8]) -> i32 = "XSendEvent"
+    fn warp(d: Dpy, from: u64, to: u64, sx: i32, sy: i32, sw: u32, sh: u32, x: i32, y: i32) -> i32 = "XWarpPointer"
+    fn query_pointer(d: Dpy, win: u64, mut root: u64, mut child: u64, mut rx: i32, mut ry: i32, mut wx: i32, mut wy: i32, mut mask: u32) -> i32 = "XQueryPointer"
+    fn translate(d: Dpy, from: u64, to: u64, x: i32, y: i32, mut out_x: i32, mut out_y: i32, mut child: u64) -> i32 = "XTranslateCoordinates"
+    fn grab_key(d: Dpy, code: u8, modifiers: u32, win: u64, owner: i32, pointer: i32, keyboard: i32) -> i32 = "XGrabKey"
+    fn keycode(d: Dpy, sym: u64) -> u8 = "XKeysymToKeycode"
+    fn keysym(@ptr event: [u8], index: i32) -> u64 = "XLookupKeysym"
+    fn property(d: Dpy, win: u64, property: u64, offset: i64, length: i64, delete: i32, kind: u64, mut actual: u64, mut format: i32, mut count: u64, mut rest: u64, mut data: u64) -> i32 = "XGetWindowProperty"
+    fn attributes(d: Dpy, win: u64, @ptr mut out: [u8]) -> i32 = "XGetWindowAttributes"
+    fn on_error(handler: std.ffi.CFn<fn(Dpy, u64) -> i32>) -> u64 = "XSetErrorHandler"
+    @c_symbol("porte_x_error")
+    fn error_handler() -> std.ffi.CFn<fn(Dpy, u64) -> i32>
+
+    fn randr(d: Dpy, mut event: i32, mut error: i32) -> i32 = "XRRQueryExtension"
+    fn monitors(d: Dpy, win: u64, active: i32, mut n: i32) -> Option<std.ffi.Ptr<MonitorInfo>> = "XRRGetMonitors"
+    fn free_monitors(list: std.ffi.Ptr<MonitorInfo>) = "XRRFreeMonitors"
+    fn watch_screens(d: Dpy, win: u64, mask: i32) = "XRRSelectInput"
+    fn screens_changed(@ptr event: [u8]) -> i32 = "XRRUpdateConfiguration"
+
+    fn format(d: Dpy, visual: u64) -> u64 = "XRenderFindVisualFormat"
+    fn picture(d: Dpy, drawable: u64, format: u64, mask: u64, @ptr attributes: [u8]) -> u64 = "XRenderCreatePicture"
+    fn free_picture(d: Dpy, picture: u64) = "XRenderFreePicture"
+    fn transform(d: Dpy, picture: u64, @ptr matrix: [i32]) = "XRenderSetPictureTransform"
+    fn filter(d: Dpy, picture: u64, @ptr name: [u8], params: u64, count: i32) = "XRenderSetPictureFilter"
+    fn composite(d: Dpy, op: i32, src: u64, mask: u64, dst: u64, sx: i32, sy: i32, mx: i32, my: i32, dx: i32, dy: i32, w: u32, h: u32) = "XRenderComposite"
+
+    fn get_image(d: Dpy, drawable: u64, x: i32, y: i32, w: u32, h: u32, planes: u64, format: i32) -> u64 = "XGetImage"
+    fn create_image(d: Dpy, visual: u64, depth: u32, format: i32, offset: i32, @ptr data: [u8], w: u32, h: u32, pad: i32, stride: i32) -> u64 = "XCreateImage"
+    fn put_image(d: Dpy, drawable: u64, gc: u64, image: u64, sx: i32, sy: i32, dx: i32, dy: i32, w: u32, h: u32) -> i32 = "XPutImage"
+    fn free_object(object: u64) -> i32 = "XFree"
+    fn grab_keyboard(d: Dpy, win: u64, owner: i32, pointer: i32, keyboard: i32, time: u64) -> i32 = "XGrabKeyboard"
+    fn ungrab_keyboard(d: Dpy, time: u64) -> i32 = "XUngrabKeyboard"
+    fn fake_motion(d: Dpy, screen: i32, x: i32, y: i32, delay: u64) -> i32 = "XTestFakeMotionEvent"
+    fn fake_button(d: Dpy, button: u32, down: i32, delay: u64) -> i32 = "XTestFakeButtonEvent"
+    fn fake_key(d: Dpy, code: u32, down: i32, delay: u64) -> i32 = "XTestFakeKeyEvent"
+
+    fn damage(d: Dpy, mut event: i32, mut error: i32) -> i32 = "XDamageQueryExtension"
+    fn damage_watch(d: Dpy, drawable: u64, level: i32) -> u64 = "XDamageCreate"
+}
+
+pub extern service Sys {
+    fn clock(id: i32, @ptr mut out: [i64]) -> i32 = "clock_gettime"
+    fn write(fd: i32, bytes: [u8]) -> i64 = "write"
+    fn env(@ptr name: [u8]) -> Option<std.ffi.Ptr<u8>> = "getenv"
+}
+
+// Without a handler Xlib exits when a window vanishes between two calls.
+@c_fn("porte_x_error")
+pub fn on_x_error(d: Dpy, event: u64) -> i32 {
+    provide { Sys } { let _ = Sys.write(2, std.bytes.of_str("x11 error\n")) }
+    0i32
+}
+
+fn cstr(s: str) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for b in std.bytes.of_str(s) { out.push(b) }
+    out.push(0u8)
+    out
+}
+
+fn say(line: str) needs { Sys } { let _ = Sys.write(2, std.bytes.of_str(line)) }
+
+fn text_at(p: std.ffi.Ptr<u8>) -> Vec<u8> needs { std.Unsafe } {
+    let out = Vec.new<u8>()
+    loop (i: u64 = 0) {
+        let b = p.add(i).read()
+        if b == 0u8 || i >= 63 { break }
+        out.push(b)
+        continue(i + 1)
+    }
+    out
+}
+
+// XEvent is a union; these read its fields by offset.
+fn word(buf: Vec<u8>, at: u64, bytes: u64) -> u64 {
+    loop (i: u64 = 0, out: u64 = 0) {
+        if i == bytes { break out }
+        continue(i + 1, out | (buf[at + i].to_u64() << (8 * i)))
+    }
+}
+
+fn int(buf: Vec<u8>, at: u64) -> f64 {
+    let v = word(buf, at, 4)
+    if v >= 2147483648 { v.to_f64() - 4294967296.0 } else { v.to_f64() }
+}
+
+fn put(mut buf: Vec<u8>, at: u64, bytes: u64, value: u64) {
+    for i in 0..bytes { buf[at + i] = ((value >> (8 * i)) & 255).to_u8() }
+}
+
+fn whole(v: f64) -> i32 { v.to_i32() }
+fn length(v: f64) -> u32 { if v < 1.0 { 1u32 } else { v.to_u32() } }
+fn rgb(r: u64, g: u64, b: u64) -> u64 { r * 65536 + g * 256 + b }
+
+struct Monitor { id: u64, frame: porte.map.Rect, name: Vec<u8> }
+
+struct Viewer {
+    d: Dpy
+    root: u64
+    win: u64
+    gc: u64
+    format: u64
+    source: u64
+    depth: u32
+    back: u64 = 0
+    canvas: u64 = 0
+    view_w: f64 = 1200.0
+    view_h: f64 = 500.0
+    randr_event: u64
+    damage_event: u64
+    monitors: Vec<Monitor>
+    dirty: bool = true
+    pointer_x: f64 = -1.0
+    pointer_y: f64 = -1.0
+}
+
+fn read_monitors(mut v: Viewer) needs { X, std.Unsafe } {
+    let found = Vec.new<Monitor>()
+    let n = 0i32
+    if X.monitors(v.d, v.root, 1i32, mut n) is .Some(list) {
+        for i in 0..n.to_u64() {
+            let m = list.add(i).read()
+            let name = Vec.new<u8>()
+            if X.atom_name(v.d, m.name) is .Some(p) {
+                name = text_at(p)
+                let _ = X.free(p)
+            }
+            found.push(Monitor {
+                id: m.name,
+                frame: porte.map.Rect { x: m.x.to_f64(), y: m.y.to_f64(), w: m.width.to_f64(), h: m.height.to_f64() },
+                name: move name,
+            })
+        }
+        X.free_monitors(list)
+    }
+    v.monitors = found
+}
+
+fn make_canvas(mut v: Viewer) needs { X } {
+    if v.back != 0 {
+        X.free_picture(v.d, v.canvas)
+        let _ = X.free_pixmap(v.d, v.back)
+    }
+    v.back = X.pixmap(v.d, v.win, length(v.view_w), length(v.view_h), v.depth)
+    let none = Vec.filled<u8>(72, 0u8)
+    v.canvas = X.picture(v.d, v.back, v.format, 0, none)
+}
+
+/// A message to the window manager about `target`.
+fn ask(v: Viewer, target: u64, kind: str, first: u64, second: u64) needs { X } {
+    let e = Vec.filled<u8>(192, 0u8)
+    put(mut e, 0, 4, 33)
+    put(mut e, 32, 8, target)
+    put(mut e, 40, 8, X.atom(v.d, cstr(kind), 0i32))
+    put(mut e, 48, 4, 32)
+    put(mut e, 56, 8, first)
+    put(mut e, 64, 8, second)
+    let _ = X.send(v.d, v.root, 0i32, 1572864i64, e)
+}
+
+fn open() -> Option<Viewer> needs { X, Sys, std.Unsafe } {
+    let .Some(d) = X.open(.None) else { return .None }
+    let _ = X.on_error(X.error_handler())
+    let root = X.root(d)
+    let screen = X.screen(d)
+    let randr_event = 0i32
+    let randr_error = 0i32
+    let damage_event = 0i32
+    let damage_error = 0i32
+    if X.randr(d, mut randr_event, mut randr_error) == 0 || X.damage(d, mut damage_event, mut damage_error) == 0 { return .None }
+    let visual = X.visual(d, screen)
+    let win = X.create_window(d, root, 100i32, 100i32, 1200u32, 500u32, 0u32, 0, rgb(15, 18, 24))
+    // Draw other windows' pixels too when reading the root window.
+    let whole_screen = Vec.filled<u8>(72, 0u8)
+    put(mut whole_screen, 44, 4, 1)
+    let format = X.format(d, visual)
+    let v = Viewer {
+        d: d,
+        root: root,
+        win: win,
+        gc: X.create_gc(d, win, 0, 0),
+        format: format,
+        source: X.picture(d, root, format, 256, whole_screen),
+        depth: X.depth(d, screen),
+        randr_event: randr_event.to_u64(),
+        damage_event: damage_event.to_u64(),
+        monitors: Vec.new<Monitor>(),
+    }
+    read_monitors(mut v)
+    let _ = X.store_name(d, win, cstr("Porte"))
+    let close = Vec.new<u64>()
+    close.push(X.atom(d, cstr("WM_DELETE_WINDOW"), 0i32))
+    let _ = X.protocols(d, win, close, 1i32)
+    // Open on the first monitor, not wherever the window manager likes.
+    if v.monitors.len() > 0 {
+        let hints = Vec.filled<u8>(80, 0u8)
+        put(mut hints, 0, 8, 1)
+        put(mut hints, 8, 4, (v.monitors[0].frame.x + 100.0).to_u64())
+        put(mut hints, 12, 4, (v.monitors[0].frame.y + 100.0).to_u64())
+        X.size_hints(d, win, hints)
+    }
+    let _ = X.select_input(d, win, 1i64 + 2i64 + 4i64 + 8i64 + 64i64 + 32768i64 + 131072i64)
+    let _ = X.no_exposures(d, v.gc, 0i32)
+    make_canvas(mut v)
+    X.watch_screens(d, root, 1i32)
+    let _ = X.damage_watch(d, root, 0i32)
+    // Lock and Num Lock count as modifiers, so grab Ctrl+Alt+P with each.
+    let p = X.keycode(d, 112)
+    for extra in 0..4u64 {
+        let locks = (if extra % 2 == 1 { 2u32 } else { 0u32 }) + (if extra >= 2 { 16u32 } else { 0u32 })
+        let _ = X.grab_key(d, p, 12u32 + locks, root, 0i32, 1i32, 1i32)
+    }
+    let _ = X.map_raised(d, win)
+    let _ = X.sync(d, 0i32)
+    .Some(v)
+}
+
+fn world(v: Viewer) -> porte.core.World needs { X, Sys, std.Unsafe } {
+    let cx = 0i32
+    let cy = 0i32
+    let child = 0u64
+    let _ = X.translate(v.d, v.win, v.root, whole(v.view_w / 2.0), whole(v.view_h / 2.0), mut cx, mut cy, mut child)
+    let here = porte.map.Point { x: cx.to_f64(), y: cy.to_f64() }
+    let displays = Vec.new<porte.core.Display>()
+    for m in v.monitors {
+        displays.push(porte.core.Display {
+            id: m.id,
+            frame: m.frame,
+            wide: m.frame.w.to_u64(),
+            high: m.frame.h.to_u64(),
+            here: porte.control.inside(m.frame, here),
+        })
+    }
+    // Under XWayland the root window has no other apps' pixels.
+    let wayland = false
+    if Sys.env(cstr("XDG_SESSION_TYPE")) is .Some(p) {
+        let session = text_at(p)
+        wayland = session.len() == 7 && session[0] == 119
+    }
+    porte.core.World { view_w: v.view_w, view_h: v.view_h, allowed: !wayland, displays: move displays }
+}
+
+fn draw_text(v: Viewer, x: f64, y: f64, words: [u8]) needs { X } {
+    let copy = Vec.new<u8>()
+    for b in words { copy.push(b) }
+    let _ = X.string(v.d, v.back, v.gc, whole(x), whole(y), copy, copy.len().to_i32())
+}
+
+fn box(v: Viewer, colour: u64, x: f64, y: f64, w: f64, h: f64) needs { X } {
+    let _ = X.ink(v.d, v.gc, colour)
+    let _ = X.fill(v.d, v.back, v.gc, whole(x), whole(y), length(w), length(h))
+}
+
+fn draw(app: App, world: porte.core.World) needs { X } {
+    let v = app.v
+    let state = app.state
+    let tiles = app.tiles
+    box(v, rgb(15, 18, 24), 0.0, 0.0, v.view_w, v.view_h)
+    let bar = porte.status.height(state.focused, porte.view.is_remote(state.focused), v.view_w)
+    for t in tiles {
+        if porte.view.is_remote(t.id) {
+            draw_remote(app, t)
+        } else {
+            let sx = t.frame.w / t.at.w
+            let sy = t.frame.h / t.at.h
+            let m = Vec.new<i32>()
+            for value in [sx, 0.0, t.frame.x, 0.0, sy, t.frame.y, 0.0, 0.0, 1.0] { m.push((value * 65536.0).to_i32()) }
+            X.transform(v.d, v.source, m)
+            let sharp = t.frame.w == t.at.w && t.frame.h == t.at.h
+            X.filter(v.d, v.source, cstr(if sharp { "nearest" } else { "bilinear" }), 0, 0i32)
+            X.composite(v.d, 1i32, v.source, 0, v.canvas, 0i32, 0i32, 0i32, 0i32, whole(t.at.x), whole(t.at.y), length(t.at.w), length(t.at.h))
+            // The hardware pointer is not part of the screen's pixels.
+            if porte.control.inside(t.frame, porte.map.Point { x: v.pointer_x, y: v.pointer_y }) {
+                let px = whole(t.at.x + (v.pointer_x - t.frame.x) / sx)
+                let py = whole(t.at.y + (v.pointer_y - t.frame.y) / sy)
+                let _ = X.ink(v.d, v.gc, 0)
+                let _ = X.arc(v.d, v.back, v.gc, px - 6i32, py - 6i32, 12u32, 12u32, 0i32, 23040i32)
+                let _ = X.ink(v.d, v.gc, rgb(255, 255, 255))
+                let _ = X.arc(v.d, v.back, v.gc, px - 4i32, py - 4i32, 8u32, 8u32, 0i32, 23040i32)
+            }
+        }
+        // A focused tile carries no label, so it stays pixel for pixel.
+        if state.focused == 0 {
+            let name = tile_name(app, t.id)
+            if name.len() > 0 {
+                let label = Vec.new<u8>()
+                for b in std.bytes.of_str("${t.number}  ") { label.push(b) }
+                for b in name { label.push(b) }
+                box(v, 0, t.at.x + 8.0, t.at.y + 8.0, (label.len() * 6 + 12).to_f64(), 18.0)
+                let _ = X.ink(v.d, v.gc, rgb(255, 255, 255))
+                draw_text(v, t.at.x + 14.0, t.at.y + 21.0, label)
+            }
+        }
+    }
+    if bar > 0.0 {
+        // A mirrored screen has bars of its own, so Porte's is marked as its own.
+        let top = v.view_h - bar
+        box(v, rgb(28, 36, 56), 0.0, top, v.view_w, bar)
+        box(v, rgb(91, 140, 255), 0.0, top, v.view_w, 2.0)
+        box(v, rgb(91, 140, 255), 8.0, top + 7.0, 52.0, 18.0)
+        let _ = X.ink(v.d, v.gc, rgb(255, 255, 255))
+        draw_text(v, 19.0, top + 20.0, std.bytes.of_str(if state.focused == 0 { "PORTE" } else { " BACK" }))
+        let words = porte.status.line(porte.core.others(world).len(), world.allowed, state.on_top, state.focused != 0, state.controlling != 0, app.host.trusted, "Ctrl+Alt+P")
+        let _ = X.ink(v.d, v.gc, rgb(225, 230, 240))
+        draw_text(v, 72.0, top + 20.0, std.bytes.of_str(words))
+    }
+    let _ = X.store_name(v.d, v.win, cstr(if app.host.trusted { "Porte (being viewed)" } else { "Porte" }))
+    let _ = X.copy_area(v.d, v.back, v.win, v.gc, 0i32, 0i32, length(v.view_w), length(v.view_h), 0i32, 0i32)
+    let _ = X.flush(v.d)
+}
+
+fn now() -> i64 needs { Sys } {
+    let t = Vec.filled<i64>(2, 0i64)
+    let _ = Sys.clock(1i32, mut t)
+    t[0] * 1000i64 + t[1] / 1000000i64
+}
+
+struct App {
+    v: Viewer
+    state: porte.core.State
+    tiles: Vec<porte.core.Tile>
+    host: porte.share.Host
+    /// Where the pointer was when frames were last made for a viewer.
+    host_pointer: porte.map.Point
+    remotes: Vec<porte.view.Remote>
+    done: bool = false
+}
+
+fn full_world(app: App) -> porte.core.World needs { X, Sys, std.Unsafe } {
+    let seen = world(app.v)
+    porte.view.add_displays(mut seen, app.remotes)
+    seen
+}
+
+fn tile_name(app: App, id: u64) -> Vec<u8> {
+    for m in app.v.monitors {
+        if m.id == id { return m.name.clone() }
+    }
+    porte.view.title(app.remotes, id)
+}
+
+fn arrange(mut app: App) needs { X, Sys, porte.link.Net, std.Unsafe } {
+    let seen = full_world(app)
+    let controlled = app.state.controlling
+    let tiles = porte.core.layout(mut app.state, seen)
+    // The controlled screen can vanish; the keyboard must not stay taken.
+    if controlled != 0 && app.state.controlling == 0 { let_go(mut app, controlled) }
+    let changed = tiles.len() != app.tiles.len()
+    for i in 0..tiles.len() {
+        if !changed {
+            let a = tiles[i].at
+            let b = app.tiles[i].at
+            if tiles[i].id != app.tiles[i].id || a.x != b.x || a.y != b.y || a.w != b.w || a.h != b.h { changed = true }
+        }
+    }
+    if changed {
+        for t in tiles { say("tile ${t.id} at ${t.at.x.to_i32()} ${t.at.y.to_i32()} ${t.at.w.to_i32()} ${t.at.h.to_i32()}\n") }
+    }
+    app.tiles = tiles
+    app.v.dirty = true
+    porte.view.want(porte.link.System.linux(), mut app.remotes, app.tiles)
+}
+
+fn jump(v: Viewer, to: porte.map.Point) needs { X, Sys, std.Unsafe } {
+    let x = whole(to.x)
+    let y = whole(to.y)
+    let _ = X.warp(v.d, 0, v.root, 0i32, 0i32, 0u32, 0u32, x, y)
+    say("jump to $x,$y\n")
+    // Ask the window manager to focus the topmost window under the point.
+    let actual = 0u64
+    let format = 0i32
+    let count = 0u64
+    let rest = 0u64
+    let data = 0u64
+    let _ = X.property(v.d, v.root, X.atom(v.d, cstr("_NET_CLIENT_LIST_STACKING"), 0i32), 0i64, 1024i64, 0i32, 33, mut actual, mut format, mut count, mut rest, mut data)
+    if data == 0 { return }
+    let list = std.ffi.Ptr.from_raw<u64>(data)
+    loop (i: u64 = count) {
+        if i == 0 { break }
+        let win = list.add(i - 1).read()
+        let a = Vec.filled<u8>(136, 0u8)
+        if win != v.win && X.attributes(v.d, win, mut a) != 0 && int(a, 92) == 2.0 {
+            let wx = 0i32
+            let wy = 0i32
+            let child = 0u64
+            let _ = X.translate(v.d, win, v.root, 0i32, 0i32, mut wx, mut wy, mut child)
+            let area = porte.map.Rect { x: wx.to_f64(), y: wy.to_f64(), w: int(a, 8), h: int(a, 12) }
+            if porte.control.inside(area, to) {
+                ask(v, win, "_NET_ACTIVE_WINDOW", 2, 0)
+                break
+            }
+        }
+        continue(i - 1)
+    }
+    let _ = X.free(std.ffi.Ptr.from_raw<u8>(data))
+    let _ = X.flush(v.d)
+}
+
+fn carry_out(mut app: App, action: porte.core.Action) needs { X, Sys, porte.link.Net, std.Unsafe } {
+    match action {
+        .Control { id } => {
+            let _ = X.grab_keyboard(app.v.d, app.v.win, 0i32, 1i32, 1i32, 0)
+            say("controlling $id\n")
+        }
+        .Nothing => {}
+        .Jump { to } => jump(app.v, to)
+        .OnTop { on } => {
+            ask(app.v, app.v.win, "_NET_WM_STATE", if on { 1 } else { 0 }, X.atom(app.v.d, cstr("_NET_WM_STATE_ABOVE"), 0i32))
+            say(if on { "on top 1\n" } else { "on top 0\n" })
+        }
+        .Resize { size } => {
+            let _ = X.resize(app.v.d, app.v.win, length(size.x), length(size.y))
+        }
+    }
+    let _ = X.flush(app.v.d)
+}
+
+fn send(mut app: App, event: porte.core.Event) needs { X, Sys, porte.link.Net, std.Unsafe } {
+    let seen = full_world(app)
+    let action = porte.core.handle(mut app.state, event, seen, app.tiles)
+    carry_out(mut app, action)
+    arrange(mut app)
+}
+
+/// Brings the pointer and the window back from wherever the user jumped.
+fn come_back(mut app: App) needs { X, Sys, porte.link.Net, std.Unsafe } {
+    let r = 0u64
+    let c = 0u64
+    let x = 0i32
+    let y = 0i32
+    let wx = 0i32
+    let wy = 0i32
+    let mask = 0u32
+    if X.query_pointer(app.v.d, app.v.root, mut r, mut c, mut x, mut y, mut wx, mut wy, mut mask) != 0 {
+        send(mut app, .Returned { from: porte.map.Point { x: x.to_f64(), y: y.to_f64() } })
+    }
+    let _ = X.map_raised(app.v.d, app.v.win)
+    let _ = X.sync(app.v.d, 0i32)
+    let _ = X.warp(app.v.d, 0, app.v.win, 0i32, 0i32, 0u32, 0u32, whole(app.v.view_w / 2.0), whole(app.v.view_h / 2.0))
+    ask(app.v, app.v.win, "_NET_ACTIVE_WINDOW", 2, 0)
+    let _ = X.flush(app.v.d)
+    say("returned to viewer\n")
+}
+
+fn hear(mut app: App, e: Vec<u8>) needs { X, Sys, porte.link.Net, std.Unsafe } {
+    let kind = word(e, 0, 4)
+    if app.state.controlling != 0 && kind >= 2 && kind <= 6 {
+        forward(mut app, e, kind)
+    } else if kind == 4 {
+        let at = porte.map.Point { x: int(e, 64), y: int(e, 68) }
+        let button = word(e, 84, 4)
+        let bar = porte.status.height(app.state.focused, porte.view.is_remote(app.state.focused), app.v.view_w)
+        // While a remote screen is focused, the status bar is the way back.
+        if button == 1 && app.state.focused != 0 && bar > 0.0 && at.y >= app.v.view_h - bar { send(mut app, .Back) }
+        else if button == 1 { send(mut app, .Click { at: at }) }
+        if button == 3 { send(mut app, .Focus { at: at }) }
+    } else if kind == 2 {
+        let key = X.keysym(e, 0i32)
+        let held = word(e, 80, 4)
+        if word(e, 32, 8) == app.v.root {
+            come_back(mut app)
+        } else if key == 65307 {
+            send(mut app, .Back)
+        } else if key == 65480 {
+            ask(app.v, app.v.win, "_NET_WM_STATE", 2, X.atom(app.v.d, cstr("_NET_WM_STATE_FULLSCREEN"), 0i32))
+            let _ = X.flush(app.v.d)
+        } else if key == 113 && (held & 4) != 0 {
+            app.done = true
+        } else if (held & 12) == 0 && key < 128 {
+            send(mut app, .Key { code: key })
+        }
+    } else if (kind == 18 || kind == 19) && word(e, 40, 8) == app.v.win {
+        say(if kind == 19 { "viewer visible\n" } else { "viewer hidden, capture paused\n" })
+        send(mut app, .Visible { on: kind == 19 })
+    } else if kind == 12 {
+        app.v.dirty = true
+    } else if kind == 22 && word(e, 40, 8) == app.v.win {
+        let w = int(e, 56)
+        let h = int(e, 60)
+        if w != app.v.view_w || h != app.v.view_h {
+            app.v.view_w = w
+            app.v.view_h = h
+            make_canvas(mut app.v)
+        }
+        // A move can put the window on another monitor.
+        arrange(mut app)
+    } else if kind == 33 {
+        app.done = true
+    } else if kind == app.v.randr_event {
+        let _ = X.screens_changed(e)
+        read_monitors(mut app.v)
+        arrange(mut app)
+    } else if kind == app.v.damage_event {
+        let x = int_half(e, 64)
+        let y = int_half(e, 66)
+        let area = porte.map.Rect { x: x, y: y, w: word(e, 68, 2).to_f64(), h: word(e, 70, 2).to_f64() }
+        host_damaged(mut app, area)
+        for t in app.tiles {
+            let f = t.frame
+            if area.x < f.x + f.w && area.x + area.w > f.x && area.y < f.y + f.h && area.y + area.h > f.y { app.v.dirty = true }
+        }
+    }
+}
+
+fn int_half(buf: Vec<u8>, at: u64) -> f64 {
+    let v = word(buf, at, 2)
+    if v >= 32768 { v.to_f64() - 65536.0 } else { v.to_f64() }
+}
+
+/// Redraw when the pointer moves over, or off, a mirrored display.
+fn follow_pointer(mut app: App) needs { X } {
+    let r = 0u64
+    let c = 0u64
+    let x = 0i32
+    let y = 0i32
+    let wx = 0i32
+    let wy = 0i32
+    let mask = 0u32
+    if X.query_pointer(app.v.d, app.v.root, mut r, mut c, mut x, mut y, mut wx, mut wy, mut mask) == 0 { return }
+    let now = porte.map.Point { x: x.to_f64(), y: y.to_f64() }
+    if now.x == app.v.pointer_x && now.y == app.v.pointer_y { return }
+    let was = porte.map.Point { x: app.v.pointer_x, y: app.v.pointer_y }
+    for t in app.tiles {
+        if porte.control.inside(t.frame, was) || porte.control.inside(t.frame, now) { app.v.dirty = true }
+    }
+    app.v.pointer_x = now.x
+    app.v.pointer_y = now.y
+}
+
+fn run(mut app: App) needs { X, Sys, porte.link.Net, std.Unsafe } {
+    arrange(mut app)
+    let e = Vec.filled<u8>(192, 0u8)
+    let drawn = 0i64
+    loop {
+        if app.done { break }
+        if X.pending(app.v.d) > 0i32 {
+            let _ = X.next_event(app.v.d, mut e)
+            hear(mut app, e)
+            continue
+        }
+        flush_all(mut app)
+        let wait = drawn + 33i64 - now()
+        if wait <= 0i64 {
+            follow_pointer(mut app)
+            host_frames(mut app)
+            if app.v.dirty {
+                app.v.dirty = false
+                let seen = full_world(app)
+                draw(app, seen)
+            }
+            drawn = now()
+            continue
+        }
+        // struct pollfd: fd, then events in the low half and revents above it.
+        let fds = watched(app)
+        let count = fds.len() / 2
+        if porte.link.Net.poll(mut fds, count, wait.to_i32()) > 0i32 {
+            for i in 1..fds.len() / 2 {
+                // Something to read, or the connection is gone.
+                if ((fds[i * 2 + 1] >> 16) & 25i32) != 0i32 { readable(mut app, fds[i * 2]) }
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } {
+        provide { X, Sys, porte.link.Net } {
+            let .Some(v) = open() else {
+                say("Porte needs an X11 display with XRandR and XDamage.\n")
+                return 1u8
+            }
+            let system = porte.link.System.linux()
+            let app = App {
+                v: move v,
+                state: porte.core.State.new(),
+                tiles: Vec.new<porte.core.Tile>(),
+                host: porte.share.open(system),
+                host_pointer: porte.map.Point { x: -1.0, y: -1.0 },
+                remotes: porte.view.connect(system),
+            }
+            run(mut app)
+            for i in 0..app.remotes.len() { porte.view.drop(mut app.remotes[i]) }
+            0u8
+        }
+    }
+}

@@ -1,0 +1,57 @@
+// Keys travel as X11 keysyms. This is the other side of that for macOS, whose
+// key codes name positions on the keyboard. The layout assumed is US.
+namespace porte.keys
+
+const PAIRS: [u32; 198] = [
+    97, 0, 115, 1, 100, 2, 102, 3, 104, 4, 103, 5, 122, 6, 120, 7, 99, 8, 118, 9,
+    167, 10, 98, 11, 113, 12, 119, 13, 101, 14, 114, 15, 121, 16, 116, 17,
+    49, 18, 50, 19, 51, 20, 52, 21, 54, 22, 53, 23, 61, 24, 57, 25, 55, 26,
+    45, 27, 56, 28, 48, 29, 93, 30, 111, 31, 117, 32, 91, 33, 105, 34, 112, 35,
+    65293, 36, 108, 37, 106, 38, 39, 39, 107, 40, 59, 41, 92, 42, 44, 43, 47, 44,
+    110, 45, 109, 46, 46, 47, 65289, 48, 32, 49, 96, 50, 65288, 51, 65307, 53,
+    65516, 54, 65515, 55, 65505, 56, 65509, 57, 65513, 58, 65507, 59, 65506, 60,
+    65514, 61, 65508, 62, 65454, 65, 65450, 67, 65451, 69, 65407, 71, 65455, 75,
+    65421, 76, 65453, 78, 65469, 81, 65456, 82, 65457, 83, 65458, 84, 65459, 85,
+    65460, 86, 65461, 87, 65462, 88, 65463, 89, 65464, 91, 65465, 92,
+    65474, 96, 65475, 97, 65476, 98, 65472, 99, 65477, 100, 65478, 101,
+    65480, 103, 65479, 109, 65481, 111, 65379, 114, 65360, 115, 65365, 116,
+    65535, 117, 65473, 118, 65367, 119, 65471, 120, 65366, 121, 65470, 122,
+    65361, 123,
+]
+
+const ARROWS: [u32; 6] = [65363, 124, 65364, 125, 65362, 126]
+
+/// Other names X gives the same key: the keypad without Num Lock, Alt Gr, Meta.
+const ALIASES: [u32; 26] = [
+    65429, 89, 65431, 91, 65434, 92, 65430, 86, 65437, 87, 65432, 88,
+    65436, 83, 65433, 84, 65435, 85, 65438, 82, 65439, 65, 65027, 61, 65511, 55,
+]
+
+fn find(table: [u32], from: u64, want: u64) -> Option<u64> {
+    for i in 0..table.len() / 2 {
+        if table[i * 2 + from].to_u64() == want { return .Some(table[i * 2 + 1 - from].to_u64()) }
+    }
+    .None
+}
+
+/// The keysym of a macOS key code, or `.None` for a key that is not carried.
+pub fn keysym(code: u64) -> Option<u64> {
+    if find(PAIRS, 1, code) is .Some(k) { return .Some(k) }
+    find(ARROWS, 1, code)
+}
+
+/// The macOS key code for a keysym.
+pub fn code(keysym: u64) -> Option<u64> {
+    if find(PAIRS, 0, keysym) is .Some(c) { return .Some(c) }
+    if find(ARROWS, 0, keysym) is .Some(c) { return .Some(c) }
+    find(ALIASES, 0, keysym)
+}
+
+/// The modifier flag a held keysym stands for on macOS, or 0.
+pub fn flag(keysym: u64) -> u64 {
+    if keysym == 65505 || keysym == 65506 { return 131072 }
+    if keysym == 65507 || keysym == 65508 { return 262144 }
+    if keysym == 65513 || keysym == 65514 { return 524288 }
+    if keysym == 65515 || keysym == 65516 { return 1048576 }
+    0
+}

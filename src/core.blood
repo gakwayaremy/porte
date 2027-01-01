@@ -1,0 +1,204 @@
+namespace porte.core
+
+// Everything the app decides. The Linux and Mac entries only gather a `World`,
+// pass on events, and carry out what comes back.
+
+@derive(Copy)
+pub struct Display { pub id: u64, pub frame: porte.map.Rect, pub wide: u64, pub high: u64, pub here: bool, pub remote: bool = false }
+
+pub struct World {
+    pub view_w: f64
+    pub view_h: f64
+    pub scale: f64 = 1.0
+    pub allowed: bool = true
+    pub displays: Vec<Display>
+}
+
+@derive(Copy)
+pub struct Tile { pub id: u64, pub number: u64, pub at: porte.map.Rect, pub frame: porte.map.Rect, pub wide: u64, pub high: u64 }
+
+pub struct State {
+    pub focused: u64 = 0
+    /// The remote screen the mouse and keyboard are working on, or 0.
+    pub controlling: u64 = 0
+    pub visible: bool = true
+    pub on_top: bool = false
+    /// The size to go back to while compact.
+    pub full_size: Option<porte.map.Point> = .None
+    /// Where the pointer was each time it was brought back.
+    pub spots: Vec<porte.map.Point>
+}
+
+pub enum Event {
+    Click { at: porte.map.Point }
+    Focus { at: porte.map.Point }
+    Back
+    Visible { on: bool }
+    Key { code: u64 }
+    Returned { from: porte.map.Point }
+}
+
+pub enum Action {
+    Nothing
+    Jump { to: porte.map.Point }
+    OnTop { on: bool }
+    Resize { size: porte.map.Point }
+    /// From now on, send the mouse and keyboard to this remote screen.
+    Control { id: u64 }
+}
+
+pub fn State.new() -> State { State { spots: Vec.new<porte.map.Point>() } }
+
+/// Every display except the one the viewer is on, in number key order.
+pub fn others(world: World) -> Vec<Display> {
+    let found = Vec.new<Display>()
+    for one in world.displays {
+        if !one.here { found.push(one) }
+    }
+    let ordered = Vec.new<Display>()
+    for one in found {
+        let rank = 0u64
+        for other in found {
+            if porte.control.comes_before(other.frame, one.frame) { rank = rank + 1 }
+        }
+        while ordered.len() <= rank { ordered.push(one) }
+        ordered[rank] = one
+    }
+    ordered
+}
+
+/// Changes whenever the window or the displays do, including the window moving
+/// to another display of the same size.
+pub fn signature(world: World) -> f64 {
+    let sum = world.view_w + world.view_h * 7.0 + world.scale * 13.0 + (if world.allowed { 17.0 } else { 0.0 })
+    for d in world.displays {
+        let id = d.id.to_f64()
+        sum = sum + id + d.frame.x * 3.0 + d.frame.y * 5.0 + d.frame.w * 11.0 + d.wide.to_f64()
+        if d.here { sum = sum + id * 1000003.0 + d.frame.x * 101.0 + d.frame.y * 103.0 }
+    }
+    sum
+}
+
+/// The focused display alone, or all of them, or nothing while the window is
+/// hidden so that nothing is captured.
+pub fn layout(mut state: State, world: World) -> Vec<Tile> {
+    let seen = others(world)
+    let found = false
+    for one in seen {
+        if one.id == state.focused { found = true }
+    }
+    if !found {
+        state.focused = 0
+        state.controlling = 0
+    }
+    let tiles = Vec.new<Tile>()
+    if !state.visible { return tiles }
+    let bar = porte.status.height(state.focused, is_remote(world, state.focused), world.view_w)
+    let count = if state.focused == 0 { seen.len() } else { 1 }
+    let gap = if state.focused == 0 { 12.0 } else { 0.0 }
+    for i in 0..seen.len() {
+        let one = seen[i]
+        if state.focused != 0 && one.id != state.focused { continue }
+        let cell = porte.map.cell(world.view_w, world.view_h - bar, count, tiles.len(), gap)
+        let at = porte.map.snap(porte.map.fit(cell, one.frame.w, one.frame.h), world.scale)
+        tiles.push(Tile {
+            id: one.id,
+            number: i + 1,
+            at: at,
+            frame: one.frame,
+            wide: porte.map.pixels(at.w, world.scale, one.wide),
+            high: porte.map.pixels(at.h, world.scale, one.high),
+        })
+    }
+    tiles
+}
+
+pub fn handle(mut state: State, event: Event, world: World, tiles: Vec<Tile>) -> Action {
+    match event {
+        .Click { at } => {
+            for tile in tiles {
+                if porte.map.jump(tile.at, tile.frame, at) is .Some(to) {
+                    if is_remote(world, tile.id) { return enter(mut state, tile.id) }
+                    return .Jump { to: to }
+                }
+            }
+            .Nothing
+        }
+        .Focus { at } => {
+            for tile in tiles {
+                if porte.map.jump(tile.at, tile.frame, at) is .Some(_) { state.focused = porte.map.toggle(state.focused, tile.id) }
+            }
+            .Nothing
+        }
+        .Back => {
+            state.focused = 0
+            .Nothing
+        }
+        .Visible { on } => {
+            state.visible = on
+            .Nothing
+        }
+        .Returned { from } => {
+            if state.controlling != 0 {
+                state.controlling = 0
+                state.focused = 0
+                return .Nothing
+            }
+            remember(mut state, world, from)
+            .Nothing
+        }
+        .Key { code } => press(mut state, code, world)
+    }
+}
+
+fn is_remote(world: World, id: u64) -> bool {
+    for one in world.displays {
+        if one.id == id { return one.remote }
+    }
+    false
+}
+
+/// A remote screen is worked on with the whole window to itself.
+fn enter(mut state: State, id: u64) -> Action {
+    state.focused = id
+    state.controlling = id
+    .Control { id: id }
+}
+
+/// One spot per display: the newest replaces the older one.
+fn remember(mut state: State, world: World, at: porte.map.Point) {
+    let kept = Vec.new<porte.map.Point>()
+    for spot in state.spots {
+        let same = false
+        for one in others(world) {
+            if porte.control.inside(one.frame, at) && porte.control.inside(one.frame, spot) { same = true }
+        }
+        if !same { kept.push(spot) }
+    }
+    kept.push(at)
+    state.spots = kept
+}
+
+fn press(mut state: State, key: u64, world: World) -> Action {
+    let seen = others(world)
+    if porte.control.number(key) is .Some(n) {
+        if n >= seen.len() { return .Nothing }
+        if seen[n].remote { return enter(mut state, seen[n].id) }
+        let last: Option<porte.map.Point> = .None
+        for spot in state.spots {
+            if porte.control.inside(seen[n].frame, spot) { last = .Some(spot) }
+        }
+        return .Jump { to: porte.control.landing(seen[n].frame, last) }
+    }
+    if key == 't' {
+        state.on_top = !state.on_top
+        return .OnTop { on: state.on_top }
+    }
+    if key != 'c' { return .Nothing }
+    if state.full_size is .Some(size) {
+        state.full_size = .None
+        return .Resize { size: size }
+    }
+    state.full_size = .Some(porte.map.Point { x: world.view_w, y: world.view_h })
+    .Resize { size: porte.control.compact(seen.len()) }
+}

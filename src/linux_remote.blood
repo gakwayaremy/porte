@@ -1,0 +1,62 @@
+// Other computers' screens in this window: drawing them, and passing on what
+// the mouse and keyboard do while one is controlled. The rest is in view.blood.
+namespace porte.linux
+
+fn draw_remote(app: App, t: porte.core.Tile) needs { X } {
+    let v = app.v
+    box(v, 0, t.at.x, t.at.y, t.at.w, t.at.h)
+    for i in 0..app.remotes.len() {
+        for screen in app.remotes[i].screens {
+            if porte.view.shared_id(i, screen.id) != t.id || screen.got_wide == 0 { continue }
+            let wide = screen.got_wide.to_u32()
+            let high = screen.got_high.to_u32()
+            let image = X.create_image(v.d, X.visual(v.d, X.screen(v.d)), v.depth, 2i32, 0i32, screen.pixels, wide, high, 32i32, 0i32)
+            if image == 0 { continue }
+            let _ = X.put_image(v.d, v.back, v.gc, image, 0i32, 0i32, whole(t.at.x), whole(t.at.y), wide, high)
+            // Only the description is Xlib's to free; the pixels are ours.
+            let _ = X.free_object(image)
+        }
+    }
+}
+
+/// Gives the keyboard back and lets go of what was held over there.
+fn let_go(mut app: App, target: u64) needs { X, Sys, porte.link.Net } {
+    let index = porte.view.owner(target)
+    if index < app.remotes.len() { porte.view.release(porte.link.System.linux(), mut app.remotes[index]) }
+    let _ = X.ungrab_keyboard(app.v.d, 0)
+    say("control ended\n")
+}
+
+/// While a remote screen is controlled, what happens here happens there.
+fn forward(mut app: App, e: Vec<u8>, kind: u64) needs { X, Sys, porte.link.Net, std.Unsafe } {
+    let system = porte.link.System.linux()
+    let target = app.state.controlling
+    let index = porte.view.owner(target)
+    if index >= app.remotes.len() { return }
+    if kind == 2 || kind == 3 {
+        let key = X.keysym(e, 0i32)
+        // Ctrl+Alt+P is the way back and is never sent.
+        if kind == 2 && key == 112 && (word(e, 80, 4) & 12) == 12 {
+            let_go(mut app, target)
+            send(mut app, .Returned { from: porte.map.Point { x: 0.0, y: 0.0 } })
+            return
+        }
+        porte.view.key(system, mut app.remotes[index], key, kind == 2)
+        return
+    }
+    let at = porte.map.Point { x: int(e, 64), y: int(e, 68) }
+    // The status bar belongs to Porte: a click on it is the way back.
+    let bar = porte.status.height(app.state.focused, true, app.v.view_w)
+    if kind == 4 && word(e, 84, 4) == 1 && bar > 0.0 && at.y >= app.v.view_h - bar {
+        let_go(mut app, target)
+        send(mut app, .Returned { from: porte.map.Point { x: 0.0, y: 0.0 } })
+        return
+    }
+    for t in app.tiles {
+        if t.id != target || !porte.control.inside(t.at, at) { continue }
+        porte.view.point(system, mut app.remotes[index], target, t.at, at)
+        if kind == 4 || kind == 5 {
+            porte.view.button(system, mut app.remotes[index], word(e, 84, 4), kind == 4)
+        }
+    }
+}

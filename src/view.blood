@@ -1,0 +1,293 @@
+// Screens of other computers, the part every system has in common.
+// `~/.config/porte/remotes` names them, one SSH destination a line; each gets
+// its own tunnel, and its screens join the tiles. Each system draws them and
+// says what the mouse and keyboard did.
+namespace porte.view
+
+pub struct Screen {
+    id: u64
+    wide: u64
+    high: u64
+    name: Vec<u8>
+    pixels: Vec<u8>
+    got_wide: u64 = 0
+    got_high: u64 = 0
+    asked_wide: u64 = 0
+    asked_high: u64 = 0
+}
+
+pub struct Remote {
+    name: str
+    fd: i32 = -1i32
+    ssh: u64 = 0
+    pid: i32 = 0i32
+    token: Vec<u8>
+    asked: Vec<u8>
+    /// The other side has shown it knows the token.
+    proven: bool = false
+    pending: Vec<u8>
+    out: porte.link.Out
+    screens: Vec<Screen>
+    held_keys: Vec<u64>
+    held_buttons: Vec<u64>
+}
+
+pub const REMOTE: u64 = 1099511627776
+
+pub fn is_remote(id: u64) -> bool { id >= REMOTE }
+
+pub fn shared_id(remote: u64, screen: u64) -> u64 { (remote + 1) * REMOTE + screen }
+
+fn same_as(a: Vec<u8>, b: Vec<u8>) -> bool {
+    if a.len() != b.len() { return false }
+    let different = 0u8
+    for i in 0..a.len() { different = different | (a[i] ^ b[i]) }
+    different == 0u8
+}
+
+fn text(bytes: Vec<u8>) -> str { std.text.from_utf8_lossy(bytes) }
+
+fn number(bytes: Vec<u8>) -> u64 {
+    let value = 0u64
+    for c in bytes {
+        if c >= 48 && c <= 57 { value = value * 10 + (c - 48).to_u64() }
+    }
+    value
+}
+
+pub fn connect(system: porte.link.System) -> Vec<Remote> needs { porte.link.Net } {
+    let out = Vec.new<Remote>()
+    let list = porte.link.Net.open(porte.link.cstr("cat \"$$HOME/.config/porte/remotes\" 2>/dev/null"), porte.link.cstr("r"))
+    if list == 0 { return out }
+    let names = Vec.new<str>()
+    for _ in 0..8u64 {
+        let line = porte.link.read_line(list)
+        if porte.link.safe_host(line) { names.push(text(line)) }
+    }
+    let _ = porte.link.Net.done(list)
+    for i in 0..names.len() {
+        if tunnel(system, names[i], porte.link.PORT + 1 + i) is .Some(remote) {
+            porte.link.say("connected to ${remote.name}\n")
+            out.push(move remote)
+        } else {
+            porte.link.say("could not connect to ${names[i]}: is Porte open there, and does ssh work without a password?\n")
+        }
+    }
+    out
+}
+
+fn tunnel(system: porte.link.System, name: str, port: u64) -> Option<Remote> needs { porte.link.Net } {
+    // The first line is our own ssh process, so it can be stopped later.
+    let command = "echo $$$$; exec ssh -o BatchMode=yes -o ConnectTimeout=8 -o ExitOnForwardFailure=yes -L 127.0.0.1:$port:127.0.0.1:${porte.link.PORT} $name 'cat .config/porte/token; echo; exec sleep 86400'"
+    let pipe = porte.link.Net.open(porte.link.cstr(command), porte.link.cstr("r"))
+    if pipe == 0 { return .None }
+    let pid = number(porte.link.read_line(pipe)).to_i32()
+    let token = porte.link.read_line(pipe)
+    if token.len() > 0 {
+        if attach(system, name, port, move token) is .Some(made) {
+            let remote = made
+            remote.ssh = pipe
+            remote.pid = pid
+            return .Some(move remote)
+        }
+    }
+    if pid > 0i32 { let _ = porte.link.Net.kill(pid, 15i32) }
+    let _ = porte.link.Net.done(pipe)
+    .None
+}
+
+/// A Porte reachable on a local port, which is what a tunnel gives.
+pub fn attach(system: porte.link.System, name: str, port: u64, move token: Vec<u8>) -> Option<Remote> needs { porte.link.Net } {
+    let fd = porte.link.dial(system, port)
+    if fd < 0i32 { return .None }
+    let asked = porte.link.nonce()
+    let remote = Remote {
+        name: name.clone(),
+        fd: fd,
+        token: move token,
+        asked: asked,
+        pending: Vec.new<u8>(),
+        out: porte.link.Out.new(),
+        screens: Vec.new<Screen>(),
+        held_keys: Vec.new<u64>(),
+        held_buttons: Vec.new<u64>(),
+    }
+    porte.link.queue(system, fd, mut remote.out, .Hello { nonce: remote.asked.clone() })
+    .Some(move remote)
+}
+
+pub fn drop(mut r: Remote) needs { porte.link.Net } {
+    if r.fd < 0i32 { return }
+    let _ = porte.link.Net.close(r.fd)
+    r.fd = -1i32
+    r.screens = Vec.new<Screen>()
+    if r.ssh == 0 { return }
+    if r.pid > 0i32 { let _ = porte.link.Net.kill(r.pid, 15i32) }
+    let _ = porte.link.Net.done(r.ssh)
+    r.ssh = 0
+}
+
+/// Adds every connected remote screen to the world, placed after the local ones.
+pub fn add_displays(mut world: porte.core.World, remotes: Vec<Remote>) {
+    for i in 0..remotes.len() {
+        for j in 0..remotes[i].screens.len() {
+            let wide = remotes[i].screens[j].wide
+            let high = remotes[i].screens[j].high
+            world.displays.push(porte.core.Display {
+                id: shared_id(i, remotes[i].screens[j].id),
+                frame: porte.map.Rect { x: ((i + 1) * 100000 + j * 10000).to_f64(), y: 0.0, w: wide.to_f64(), h: high.to_f64() },
+                wide: wide,
+                high: high,
+                here: false,
+                remote: true,
+            })
+        }
+    }
+}
+
+/// "host: screen" for a remote tile, nothing for a local one.
+pub fn title(remotes: Vec<Remote>, id: u64) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for i in 0..remotes.len() {
+        for screen in remotes[i].screens {
+            if shared_id(i, screen.id) != id { continue }
+            for b in std.bytes.of_str("${remotes[i].name}: ") { out.push(b) }
+            for b in screen.name { out.push(b) }
+        }
+    }
+    out
+}
+
+/// Asks each computer for its screens at the size their tiles are, and stops
+/// the ones that have no tile.
+pub fn want(system: porte.link.System, mut remotes: Vec<Remote>, tiles: Vec<porte.core.Tile>) needs { porte.link.Net } {
+    for i in 0..remotes.len() {
+        for j in 0..remotes[i].screens.len() {
+            let id = shared_id(i, remotes[i].screens[j].id)
+            let wide = 0u64
+            let high = 0u64
+            for t in tiles {
+                if t.id == id {
+                    wide = t.wide
+                    high = t.high
+                }
+            }
+            if wide == remotes[i].screens[j].asked_wide && high == remotes[i].screens[j].asked_high { continue }
+            remotes[i].screens[j].asked_wide = wide
+            remotes[i].screens[j].asked_high = high
+            porte.link.queue(system, remotes[i].fd, mut remotes[i].out, .Want { id: remotes[i].screens[j].id, wide: wide, high: high })
+        }
+    }
+}
+
+pub struct Change {
+    /// The screens themselves changed, so lay out again.
+    news: bool = false
+    /// Ids of the screens that have a new picture.
+    drawn: Vec<u64>
+}
+
+/// Reads what one computer sent; call it when its connection is readable.
+pub fn receive(system: porte.link.System, mut remotes: Vec<Remote>, i: u64) -> Change needs { porte.link.Net } {
+    let change = Change { drawn: Vec.new<u64>() }
+    if !porte.link.fill(remotes[i].fd, mut remotes[i].pending) {
+        porte.link.say("lost ${remotes[i].name}\n")
+        drop(mut remotes[i])
+        change.news = true
+        return change
+    }
+    // Nothing big is taken from a stranger.
+    if !remotes[i].proven && remotes[i].pending.len() > 256 {
+        drop(mut remotes[i])
+        change.news = true
+        return change
+    }
+    loop {
+        match porte.wire.decode(remotes[i].pending) {
+            .More => break
+            .Broken => {
+                drop(mut remotes[i])
+                change.news = true
+                break
+            }
+            .Got { message, used } => {
+                porte.link.drop_front(mut remotes[i].pending, used)
+                if !remotes[i].proven {
+                    let told = Vec.new<u8>()
+                    let good = if message is .Challenge { nonce, proof } {
+                        told = nonce.clone()
+                        proof.len() == 32 && same_as(proof, porte.share.proof(remotes[i].token, porte.share.HOST_SIDE, remotes[i].asked, nonce))
+                    } else { false }
+                    if !good {
+                        porte.link.say("${remotes[i].name} did not prove it knows the token\n")
+                        drop(mut remotes[i])
+                        change.news = true
+                        break
+                    }
+                    remotes[i].proven = true
+                    let answer = porte.share.proof(remotes[i].token, porte.share.VIEWER_SIDE, remotes[i].asked, told)
+                    porte.link.queue(system, remotes[i].fd, mut remotes[i].out, .Answer { proof: answer })
+                    continue
+                }
+                match message {
+                    .Screen { id, wide, high, name } => {
+                        if id >= REMOTE || remotes[i].screens.len() >= 16 || name.len() > 256 { continue }
+                        remotes[i].screens.push(Screen { id: id, wide: wide, high: high, name: move name, pixels: Vec.new<u8>() })
+                        change.news = true
+                    }
+                    .Frame { id, wide, high, patch } => {
+                        for j in 0..remotes[i].screens.len() {
+                            if remotes[i].screens[j].id != id || wide > 16384 || high > 16384 { continue }
+                            if remotes[i].screens[j].got_wide != wide || remotes[i].screens[j].got_high != high {
+                                remotes[i].screens[j].pixels = Vec.filled<u8>(wide * high * 4, 0u8)
+                                remotes[i].screens[j].got_wide = wide
+                                remotes[i].screens[j].got_high = high
+                            }
+                            if porte.wire.apply(mut remotes[i].screens[j].pixels, wide, high, patch) {
+                                porte.link.say("frame ${remotes[i].name} ${wide}x$high\n")
+                                change.drawn.push(shared_id(i, id))
+                            }
+                        }
+                        porte.link.queue(system, remotes[i].fd, mut remotes[i].out, .Seen { id: id })
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    change
+}
+
+/// The remote a controlled screen belongs to.
+pub fn owner(controlling: u64) -> u64 { controlling / REMOTE - 1 }
+
+/// Puts the other computer's pointer where `at` is on its tile.
+pub fn point(system: porte.link.System, mut r: Remote, id: u64, tile: porte.map.Rect, at: porte.map.Point) needs { porte.link.Net } {
+    let fx = share_of(at.x - tile.x, tile.w)
+    let fy = share_of(at.y - tile.y, tile.h)
+    porte.link.queue(system, r.fd, mut r.out, .Pointer { id: id % REMOTE, fx: fx, fy: fy })
+}
+
+/// 0 to 65535 across a length, whatever the length is.
+pub fn share_of(at: f64, length: f64) -> u64 {
+    if at <= 0.0 || length <= 1.0 { return 0 }
+    if at >= length - 1.0 { return 65535 }
+    (at * 65535.0 / (length - 1.0)).to_u64()
+}
+
+pub fn button(system: porte.link.System, mut r: Remote, button: u64, down: bool) needs { porte.link.Net } {
+    porte.share.hold(mut r.held_buttons, button, down)
+    porte.link.queue(system, r.fd, mut r.out, .Button { button: button, down: down })
+}
+
+pub fn key(system: porte.link.System, mut r: Remote, key: u64, down: bool) needs { porte.link.Net } {
+    porte.share.hold(mut r.held_keys, key, down)
+    porte.link.queue(system, r.fd, mut r.out, .Key { key: key, down: down })
+}
+
+/// Lets go of everything held down over there, as control ends.
+pub fn release(system: porte.link.System, mut r: Remote) needs { porte.link.Net } {
+    if r.fd < 0i32 { return }
+    for k in r.held_keys.clone() { key(system, mut r, k, false) }
+    for b in r.held_buttons.clone() { button(system, mut r, b, false) }
+}

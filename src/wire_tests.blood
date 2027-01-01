@@ -1,0 +1,69 @@
+namespace porte.wire
+
+fn bytes(text: str) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for b in std.bytes.of_str(text) { out.push(b) }
+    out
+}
+
+test "a message comes back as it was sent" {
+    let sent = encode(.Screen { id: 4, wide: 1920, high: 1080, name: bytes("Studio Display") })
+    let .Got { message, used } = decode(sent) else { assert false; return }
+    assert used == sent.len()
+    let .Screen { id, wide, high, name } = message else { assert false; return }
+    assert id == 4 && wide == 1920 && high == 1080 && name.len() == 14
+}
+
+test "half a message waits and nonsense is refused" {
+    let sent = encode(.Key { key: 65307, down: true })
+    let half = Vec.new<u8>()
+    for i in 0..(sent.len() - 1) { half.push(sent[i]) }
+    assert decode(half) is .More
+    sent[4] = 99u8
+    assert decode(sent) is .Broken
+    let huge = Vec.filled<u8>(8, 255u8)
+    assert decode(huge) is .Broken
+}
+
+test "any bytes decode without trapping" (seed: u64, mut t: std.Tape) {
+    let data = Vec.new<u8>()
+    for _ in 0..t.pick(40) { data.push(t.pick(256).to_u8()) }
+    // Give it a believable length so the body is what gets exercised.
+    if data.len() > 4 {
+        data[0] = (data.len() - 4).to_u8()
+        for i in 1..4u64 { data[i] = 0u8 }
+    }
+    let _ = decode(data)
+}
+
+test "the handshake comes back as it was sent" {
+    let sent = encode(.Challenge { nonce: bytes("abc"), proof: bytes("de") })
+    let .Got { message, used } = decode(sent) else { assert false; return }
+    let .Challenge { nonce, proof } = message else { assert false; return }
+    assert used == sent.len() && nonce.len() == 3 && proof.len() == 2
+}
+
+test "a still screen sends nothing" {
+    let screen = Vec.filled<u8>(64 * 32 * 4, 7u8)
+    assert patch(screen, screen, 64, 32) is .None
+}
+
+test "a patch rebuilds the new screen from the old" (seed: u64, mut t: std.Tape) {
+    let wide = 1 + t.pick(24)
+    let high = 1 + t.pick(24)
+    let before = Vec.filled<u8>(wide * high * 4, 9u8)
+    let now = Vec.filled<u8>(wide * high * 4, 9u8)
+    for _ in 0..t.pick(6) { now[t.pick(wide * high) * 4 + t.pick(3)] = t.pick(256).to_u8() }
+    if patch(before, now, wide, high) is .Some(p) {
+        assert apply(mut before, wide, high, p)
+    }
+    for i in 0..now.len() { assert before[i] == now[i] }
+}
+
+test "a patch that does not fit is refused" {
+    let screen = Vec.filled<u8>(16, 0u8)
+    let outside = Patch { x: 1, y: 0, w: 2, h: 2, packed: Vec.new<u8>() }
+    assert !apply(mut screen, 2, 2, outside)
+    let junk = Patch { x: 0, y: 0, w: 2, h: 2, packed: bytes("not zstd") }
+    assert !apply(mut screen, 2, 2, junk)
+}

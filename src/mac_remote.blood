@@ -1,0 +1,360 @@
+// Remote screens on macOS, both ways. Serving: a capture stream per screen the
+// viewer wants, and CGEvents for what the viewer does. Viewing: drawing what
+// arrives, and passing on input while a screen is controlled. The protocol
+// side is in share.blood and view.blood.
+namespace porte.mac
+
+/// A screen of ours being captured for the viewer.
+struct Hosted { id: u64, wide: u64, high: u64, output: Obj, stream: Option<Obj> = .None, latest: Vec<u8> }
+
+/// What the viewer's mouse and keyboard are holding here.
+struct Mouse {
+    x: f64 = 0.0
+    y: f64 = 0.0
+    buttons: Vec<u64>
+    modifiers: Vec<u64>
+    clicked_at: f64 = 0.0
+    clicked: u64 = 0
+    clicks: u64 = 0
+}
+
+fn Mouse.new() -> Mouse { Mouse { buttons: Vec.new<u64>(), modifiers: Vec.new<u64>() } }
+
+/// The association key that marks an output as capturing for a viewer.
+const HOSTED: u64 = 2u64
+
+fn utf8_bytes(s: Obj) -> Vec<u8> needs { Kit, CG, porte.link.Net } {
+    let at = Kit.utf8(s)
+    if at == 0 { return Vec.new<u8>() }
+    let out = Vec.filled<u8>(CG.strlen(at), 0u8)
+    let size = out.len()
+    let into = out.view_of_mut()
+    let _ = porte.link.Net.copy(mut into[0..size], at, size)
+    out
+}
+
+fn offers() -> Vec<porte.share.Offer> needs { Rt, Kit, CG, porte.link.Net } {
+    let out = Vec.new<porte.share.Offer>()
+    let number = 0u64
+    for id in display_ids() {
+        number = number + 1
+        let mode = CG.mode(id)
+        let b = CG.bounds(id)
+        let wide = if mode != 0 { CG.mode_width(mode) } else { b.w.to_u64() }
+        let high = if mode != 0 { CG.mode_height(mode) } else { b.h.to_u64() }
+        if mode != 0 { CG.release(mode) }
+        out.push(porte.share.Offer { id: id.to_u64(), wide: wide, high: high, name: utf8_bytes(screen_title(id.to_u64(), number)) })
+    }
+    out
+}
+
+fn stop_hosted(one: Hosted) needs { Rt, Kit } {
+    if one.stream is .Some(s) {
+        Kit.stop_capture(s, 0)
+        Rt.release(s)
+    }
+    Rt.associate(one.output.raw, HOSTED, 0, 0)
+    Rt.release(one.output)
+}
+
+/// Puts the capture streams in line with what the viewer wants.
+fn reconcile(mut a: App) needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
+    let kept = Vec.new<Hosted>()
+    for one in a.hosted {
+        let still = false
+        for w in a.host.wanted {
+            if w.id == one.id && w.wide == one.wide && w.high == one.high { still = true }
+        }
+        if still { kept.push(one.clone()) } else { stop_hosted(one) }
+    }
+    a.hosted = kept
+    for w in a.host.wanted {
+        let have = false
+        for one in a.hosted {
+            if one.id == w.id { have = true }
+        }
+        if have { continue }
+        let output = Kit.new(a.output_class)
+        Rt.associate(output.raw, HOSTED, w.id + 1, 0)
+        a.hosted.push(Hosted { id: w.id, wide: w.wide, high: w.high, output: output, latest: Vec.new<u8>() })
+    }
+    fetch_content(mut a)
+}
+
+/// A captured frame: its pixels are copied out, with rows touching.
+fn take_surface(mut a: App, surface: u64, id: u64) needs { CG, porte.link.Net } {
+    for i in 0..a.hosted.len() {
+        if a.hosted[i].id != id { continue }
+        let wide = CG.surface_width(surface)
+        let high = CG.surface_height(surface)
+        if wide != a.hosted[i].wide || high != a.hosted[i].high { continue }
+        // 1 is read only.
+        if CG.lock(surface, 1u32, 0) != 0i32 { continue }
+        let base = CG.base(surface)
+        let stride = CG.row_bytes(surface)
+        let row = wide * 4
+        if base != 0 && stride >= row {
+            if a.hosted[i].latest.len() != row * high { a.hosted[i].latest = Vec.filled<u8>(row * high, 0u8) }
+            let into = a.hosted[i].latest.view_of_mut()
+            for y in 0..high { let _ = porte.link.Net.copy(mut into[y * row..(y + 1) * row], base + y * stride, row) }
+            for w in 0..a.host.wanted.len() {
+                if a.host.wanted[w].id == id { a.host.wanted[w].stale = true }
+            }
+        }
+        let _ = CG.unlock(surface, 1u32, 0)
+    }
+    CG.done_with(surface)
+    CG.release(surface)
+}
+
+fn send_due(mut a: App) needs { porte.link.Net } {
+    for i in 0..a.host.wanted.len() {
+        if !a.host.wanted[i].ready || !a.host.wanted[i].stale { continue }
+        for j in 0..a.hosted.len() {
+            if a.hosted[j].id == a.host.wanted[i].id && a.hosted[j].latest.len() > 0 {
+                porte.share.frame(porte.link.System.mac(), mut a.host, i, a.hosted[j].latest)
+            }
+        }
+    }
+}
+
+/// Posting events needs Accessibility; this shows the system's request for it.
+fn ask_access() needs { Rt, Kit, CG } {
+    if CG.trusted() != 0u8 { return }
+    porte_ask(Kit.dictionary(class("NSDictionary"), Kit.boolean(class("NSNumber"), 1u8), ns("AXTrustedCheckOptionPrompt")))
+}
+
+fn porte_ask(options: Obj) needs { CG } { let _ = CG.trusted_asking(options) }
+
+fn post_event(event: u64, mouse: Mouse) needs { CG } {
+    if event == 0 { return }
+    let flags = 0u64
+    for k in mouse.modifiers { flags = flags | porte.keys.flag(k) }
+    CG.set_flags(event, flags)
+    CG.post(0u32, event)
+    CG.release(event)
+}
+
+fn has(list: Vec<u64>, value: u64) -> bool {
+    for one in list {
+        if one == value { return true }
+    }
+    false
+}
+
+/// Does here what the viewer did there.
+fn inject(mut a: App, inputs: Vec<porte.share.Input>) needs { CG } {
+    for input in inputs {
+        match input {
+            .Pointer { id, fx, fy } => {
+                let b = CG.bounds(id.to_u32())
+                a.mouse.x = b.x + fx.to_f64() * (b.w - 1.0) / 65535.0
+                a.mouse.y = b.y + fy.to_f64() * (b.h - 1.0) / 65535.0
+                // Moved, or dragged while a button is down.
+                let kind = if has(a.mouse.buttons, 1) { 6u32 } else if has(a.mouse.buttons, 3) { 7u32 } else if has(a.mouse.buttons, 2) { 27u32 } else { 5u32 }
+                let button = if has(a.mouse.buttons, 1) { 0u32 } else if has(a.mouse.buttons, 3) { 1u32 } else { 2u32 }
+                post_event(CG.mouse(0, kind, Point { x: a.mouse.x, y: a.mouse.y }, button), a.mouse)
+            }
+            .Button { button, down } => {
+                if button >= 4 {
+                    // X sends scrolling as buttons 4 to 7.
+                    if !down { continue }
+                    let up = if button == 4 { 3i32 } else if button == 5 { -3i32 } else { 0i32 }
+                    let across = if button == 6 { 3i32 } else if button == 7 { -3i32 } else { 0i32 }
+                    post_event(CG.scroll(0, 1u32, 2u32, up, across, 0i32), a.mouse)
+                    continue
+                }
+                porte.share.hold(mut a.mouse.buttons, button, down)
+                if down {
+                    let now = CG.now()
+                    a.mouse.clicks = if a.mouse.clicked == button && now - a.mouse.clicked_at < 0.4 { a.mouse.clicks + 1 } else { 1 }
+                    a.mouse.clicked = button
+                    a.mouse.clicked_at = now
+                }
+                let kind = if button == 1 { if down { 1u32 } else { 2u32 } } else if button == 3 { if down { 3u32 } else { 4u32 } } else { if down { 25u32 } else { 26u32 } }
+                let which = if button == 1 { 0u32 } else if button == 3 { 1u32 } else { 2u32 }
+                let event = CG.mouse(0, kind, Point { x: a.mouse.x, y: a.mouse.y }, which)
+                // 1 is the click count, which makes a double click.
+                if event != 0 { CG.set_field(event, 1u32, a.mouse.clicks.to_i64()) }
+                post_event(event, a.mouse)
+            }
+            .Key { key, down } => {
+                if porte.keys.flag(key) != 0 { porte.share.hold(mut a.mouse.modifiers, key, down) }
+                if porte.keys.code(key) is .Some(code) {
+                    post_event(CG.keyboard(0, code.to_u16(), if down { 1u8 } else { 0u8 }), a.mouse)
+                }
+            }
+        }
+    }
+}
+
+/// The newest picture of a remote screen, put on its layer.
+fn draw_remote(a: App, id: u64) needs { Kit, CG, Rt } {
+    for one in a.shown {
+        if one.tile.id != id { continue }
+        for i in 0..a.remotes.len() {
+            for screen in a.remotes[i].screens {
+                if porte.view.shared_id(i, screen.id) != id || screen.got_wide == 0 { continue }
+                let data = CG.data(0, screen.pixels, screen.pixels.len().to_i64())
+                let provider = CG.provider(data)
+                let space = CG.space(ns("kCGColorSpaceSRGB"))
+                // 32 bit little endian with the first byte, alpha, ignored.
+                let image = CG.make_image(screen.got_wide, screen.got_high, 8, 32, screen.got_wide * 4, space, 8198u32, provider, 0, 0u8, 0u32)
+                if image != 0 {
+                    let transaction = class("CATransaction")
+                    Kit.begin(transaction)
+                    Kit.no_animation(transaction, 1u8)
+                    Kit.contents(one.layer, image)
+                    Kit.commit(transaction)
+                    CG.release(image)
+                }
+                CG.release(space)
+                CG.release(provider)
+                CG.release(data)
+            }
+        }
+    }
+}
+
+fn connected(a: App) -> bool {
+    if a.host.client >= 0i32 || a.host.knock >= 0i32 { return true }
+    for r in a.remotes {
+        if r.fd >= 0i32 { return true }
+    }
+    false
+}
+
+fn add_watch(mut fds: Vec<i32>, fd: i32, sending: bool) {
+    fds.push(fd)
+    // POLLIN, and POLLOUT while something is queued.
+    fds.push(if sending { 5i32 } else { 1i32 })
+}
+
+/// Looks at every connection without waiting.
+fn service(mut a: App) needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
+    let system = porte.link.System.mac()
+    let fds = Vec.new<i32>()
+    if a.host.listener >= 0i32 { add_watch(mut fds, a.host.listener, false) }
+    if a.host.client >= 0i32 { add_watch(mut fds, a.host.client, a.host.out.waiting()) }
+    if a.host.knock >= 0i32 { add_watch(mut fds, a.host.knock, false) }
+    for r in a.remotes {
+        if r.fd >= 0i32 { add_watch(mut fds, r.fd, r.out.waiting()) }
+    }
+    let count = fds.len() / 2
+    if count > 0 && porte.link.Net.poll(mut fds, count, 0i32) > 0i32 {
+        for i in 0..count {
+            // Something to read, or the connection is gone.
+            if ((fds[i * 2 + 1] >> 16) & 25i32) != 0i32 { readable(mut a, fds[i * 2]) }
+        }
+    }
+    if a.host.client >= 0i32 { porte.link.flush(system, a.host.client, mut a.host.out) }
+    for i in 0..a.remotes.len() {
+        if a.remotes[i].fd >= 0i32 { porte.link.flush(system, a.remotes[i].fd, mut a.remotes[i].out) }
+    }
+    send_due(mut a)
+}
+
+fn readable(mut a: App, fd: i32) needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
+    let system = porte.link.System.mac()
+    if fd == a.host.listener {
+        porte.share.accept(mut a.host)
+    } else if fd == a.host.knock {
+        let viewed = a.host.trusted
+        let releases = porte.share.greet(system, mut a.host, offers())
+        // Ask as soon as someone can see this screen, before they click.
+        if a.host.trusted && !viewed { ask_access() }
+        inject(mut a, releases)
+        reconcile(mut a)
+        if a.host.trusted != viewed { arrange(mut a) }
+    } else if fd == a.host.client {
+        let inputs = porte.share.receive(mut a.host)
+        inject(mut a, inputs)
+        reconcile(mut a)
+        if !a.host.trusted { arrange(mut a) }
+    } else {
+        for i in 0..a.remotes.len() {
+            if a.remotes[i].fd != fd { continue }
+            let change = porte.view.receive(system, mut a.remotes, i)
+            for id in change.drawn { draw_remote(a, id) }
+            if change.news { arrange(mut a) }
+        }
+    }
+}
+
+/// Lets go of what is held on the controlled computer.
+fn let_go(mut a: App, target: u64) needs { porte.link.Net } {
+    let index = porte.view.owner(target)
+    if index < a.remotes.len() { porte.view.release(porte.link.System.mac(), mut a.remotes[index]) }
+}
+
+/// While a remote screen is controlled, what happens here happens there. True
+/// when the event was taken.
+fn forward(mut a: App, event: Obj, kind: u64) -> bool needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
+    let system = porte.link.System.mac()
+    let target = a.state.controlling
+    let index = porte.view.owner(target)
+    if index >= a.remotes.len() { return false }
+    // Keys down and up, and modifiers.
+    if kind == 10 || kind == 11 || kind == 12 {
+        // Control+Option+P, in case it arrives as a key and not as the hot key.
+        if kind == 10 && Kit.key_code(event) == 35u16 && (Kit.flags(event) & 786432) == 786432 {
+            come_back(mut a)
+            return true
+        }
+        if !(porte.keys.keysym(Kit.key_code(event).to_u64()) is .Some(_)) { return true }
+        let key = porte.keys.keysym(Kit.key_code(event).to_u64()) ?? 0
+        if kind != 12 {
+            porte.view.key(system, mut a.remotes[index], key, kind == 10)
+        } else if key == 65509 {
+            porte.view.key(system, mut a.remotes[index], key, true)
+            porte.view.key(system, mut a.remotes[index], key, false)
+        } else {
+            let down = (Kit.flags(event) & porte.keys.flag(key)) != 0 && !has(a.remotes[index].held_keys, key)
+            porte.view.key(system, mut a.remotes[index], key, down)
+        }
+        return true
+    }
+    let pointer = (kind >= 1 && kind <= 7) || kind == 22 || (kind >= 25 && kind <= 27)
+    if !pointer { return false }
+    let at = Kit.location(event)
+    let view = Kit.bounds(Kit.content_view(a.window))
+    let here = porte.map.Point { x: at.x, y: view.h - at.y }
+    // The status bar belongs to Porte: a click on it is the way back.
+    let bar = porte.status.height(a.state.focused, true, view.w)
+    if kind == 1 && bar > 0.0 && here.y >= view.h - bar && here.y <= view.h {
+        come_back(mut a)
+        return true
+    }
+    for one in a.shown {
+        let t = one.tile
+        // Outside the picture the title bar and the window still work.
+        if t.id != target || !porte.control.inside(t.at, here) { continue }
+        porte.view.point(system, mut a.remotes[index], target, t.at, here)
+        if kind == 1 || kind == 2 {
+            porte.view.button(system, mut a.remotes[index], 1, kind == 1)
+        } else if kind == 3 || kind == 4 {
+            porte.view.button(system, mut a.remotes[index], 3, kind == 3)
+        } else if kind == 25 || kind == 26 {
+            porte.view.button(system, mut a.remotes[index], 2, kind == 25)
+        } else if kind == 22 {
+            // A trackpad reports many small distances; ten make one notch.
+            let step = if Kit.precise(event) != 0u8 { 0.1 } else { 1.0 }
+            a.scroll_y = a.scroll_y + Kit.scrolled_y(event) * step
+            a.scroll_x = a.scroll_x + Kit.scrolled_x(event) * step
+            while a.scroll_y >= 1.0 || a.scroll_y <= -1.0 {
+                let button: u64 = if a.scroll_y > 0.0 { 4 } else { 5 }
+                a.scroll_y = if button == 4 { a.scroll_y - 1.0 } else { a.scroll_y + 1.0 }
+                porte.view.button(system, mut a.remotes[index], button, true)
+                porte.view.button(system, mut a.remotes[index], button, false)
+            }
+            while a.scroll_x >= 1.0 || a.scroll_x <= -1.0 {
+                let button: u64 = if a.scroll_x > 0.0 { 6 } else { 7 }
+                a.scroll_x = if button == 6 { a.scroll_x - 1.0 } else { a.scroll_x + 1.0 }
+                porte.view.button(system, mut a.remotes[index], button, true)
+                porte.view.button(system, mut a.remotes[index], button, false)
+            }
+        }
+        return true
+    }
+    false
+}

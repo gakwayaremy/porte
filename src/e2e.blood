@@ -1,0 +1,364 @@
+// Drives the real Linux app on a virtual 3840x1080 screen split into two
+// monitors: the picture, the jump, the way back, focus, keys and CPU use.
+// `scripts/make-linux.sh` runs it under xvfb; it takes PORTE as the app's path.
+namespace porte.e2e
+
+pub extern service Shell {
+    fn open(@ptr command: [u8], @ptr mode: [u8]) -> u64 = "popen"
+    fn read(@ptr mut into: [u8], size: u64, count: u64, file: u64) -> u64 = "fread"
+    fn close(file: u64) -> i32 = "pclose"
+    fn pause(microseconds: u32) -> i32 = "usleep"
+    fn write(fd: i32, bytes: [u8]) -> i64 = "write"
+}
+
+struct Run { passed: u64 = 0, failed: u64 = 0 }
+
+fn cstr(s: str) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for b in std.bytes.of_str(s) { out.push(b) }
+    out.push(0u8)
+    out
+}
+
+fn say(line: str) needs { Shell } { let _ = Shell.write(1i32, std.bytes.of_str("$line\n")) }
+
+/// Everything the command prints.
+fn sh(command: str) -> Vec<u8> needs { Shell } {
+    let file = Shell.open(cstr(command), cstr("r"))
+    assert file != 0
+    let out = Vec.new<u8>()
+    let chunk = Vec.filled<u8>(65536, 0u8)
+    loop {
+        let n = Shell.read(mut chunk, 1, 65536, file)
+        if n == 0 { break }
+        for i in 0..n { out.push(chunk[i]) }
+    }
+    let _ = Shell.close(file)
+    out
+}
+
+fn wait(ms: u64) needs { Shell } { let _ = Shell.pause((ms * 1000).to_u32()) }
+
+fn has(text: Vec<u8>, needle: str) -> bool { count(text, needle) > 0 }
+
+fn count(text: Vec<u8>, needle: str) -> u64 {
+    let want = std.bytes.of_str(needle)
+    let found = 0u64
+    if text.len() < want.len() { return 0 }
+    for i in 0..(text.len() - want.len() + 1) {
+        let same = true
+        for j in 0..want.len() {
+            if text[i + j] != want[j] {
+                same = false
+                break
+            }
+        }
+        if same { found = found + 1 }
+    }
+    found
+}
+
+/// Every whole number in the text, in order.
+fn numbers(text: Vec<u8>, from: u64) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    let value = 0u64
+    let inside = false
+    for i in from..text.len() {
+        let c = text[i]
+        if c >= 48 && c <= 57 {
+            value = value * 10 + (c - 48).to_u64()
+            inside = true
+        } else if inside {
+            out.push(value)
+            value = 0
+            inside = false
+        }
+    }
+    if inside { out.push(value) }
+    out
+}
+
+struct Box { x: u64 = 0, y: u64 = 0, w: u64 = 0, h: u64 = 0 }
+
+fn app_log() -> Vec<u8> needs { Shell } { sh("cat /tmp/app.log") }
+
+/// The newest "tile ID at X Y W H" line.
+fn tile() -> Box needs { Shell } {
+    let n = numbers(sh("grep '^tile ' /tmp/app.log | tail -n 1"), 0)
+    if n.len() < 5 { return Box {} }
+    Box { x: n[1], y: n[2], w: n[3], h: n[4] }
+}
+
+fn tiles_so_far() -> u64 needs { Shell } { count(app_log(), "tile ") }
+
+fn pointer() -> Box needs { Shell } {
+    let n = numbers(sh("xdotool getmouselocation --shell | head -n 2"), 0)
+    if n.len() < 2 { return Box {} }
+    Box { x: n[0], y: n[1] }
+}
+
+fn pixels(window: str, x: u64, y: u64, w: u64, h: u64) -> Vec<u8> needs { Shell } {
+    sh("import -window $window -crop ${w}x$h+$x+$y -depth 8 rgb:-")
+}
+
+fn is_colour(got: Vec<u8>, r: u8, g: u8, b: u8) -> bool { got.len() == 3 && got[0] == r && got[1] == g && got[2] == b }
+
+fn check(mut run: Run, name: str, ok: bool, detail: str) needs { Shell } {
+    if ok { run.passed = run.passed + 1 } else { run.failed = run.failed + 1 }
+    say("${if ok { "PASS" } else { "FAIL" }} $name ($detail)")
+}
+
+fn key(name: str) needs { Shell } {
+    let _ = sh("xdotool key $name")
+    wait(500)
+}
+
+fn focus_window(window: str) needs { Shell } {
+    let _ = sh("xdotool windowactivate --sync $window")
+    wait(300)
+}
+
+fn move_to(window: str, x: u64, y: u64) needs { Shell } { let _ = sh("xdotool mousemove --window $window $x $y") }
+
+fn paint() needs { Shell } { let _ = sh("feh --no-fehbg --no-xinerama --bg-tile /tmp/screen.png") }
+
+/// CPU ticks the app has used, user and system.
+fn ticks() -> u64 needs { Shell } {
+    let n = numbers(sh("cut -d')' -f2 /proc/$$(cat /tmp/pid)/stat | awk '{print $$12 + $$13}'"), 0)
+    if n.len() == 0 { 0 } else { n[0] }
+}
+
+fn cycle_colours(times: u64) needs { Shell } {
+    for i in 0..times {
+        let colour = if i % 2 == 1 { "red" } else { "blue" }
+        let _ = sh("xsetroot -solid $colour")
+        wait(50)
+    }
+}
+
+fn scenario(mut run: Run) needs { Shell } {
+    let _ = sh("xrandr --setmonitor LEFT 1920/508x1080/286+0+0 screen")
+    let _ = sh("xrandr --setmonitor RIGHT 1920/508x1080/286+1920+0 none")
+    // Left is plain. Right has four colours and a one pixel checkerboard, which
+    // any resampling turns grey.
+    let _ = sh("convert -size 3840x1080 xc:gray20 -fill red -draw 'rectangle 1920,0 2879,539' -fill lime -draw 'rectangle 2880,0 3839,539' -fill blue -draw 'rectangle 1920,540 2879,1079' -fill white -draw 'rectangle 2880,540 3839,1079' \\( -size 200x200 pattern:gray50 \\) -geometry +2780+440 -composite /tmp/screen.png")
+    let _ = sh("openbox >/dev/null 2>&1 &")
+    wait(1000)
+    paint()
+    let _ = sh("(\"$$PORTE\" 2>/tmp/app.log & p=$$!; echo $$p >/tmp/pid; wait $$p; echo $$? >/tmp/status) >/dev/null 2>&1 &")
+    wait(2000)
+    let found = numbers(sh("xdotool search --name '^Porte$' | tail -n 1"), 0)
+    assert found.len() > 0
+    let window = "${found[0]}"
+
+    let t = tile()
+    check(mut run, "one tile: the other monitor", t.w > 500, "${t.w}x${t.h}")
+    check(mut run, "red quarter is mirrored", is_colour(pixels(window, t.x + t.w / 5, t.y + t.h / 5, 1, 1), 255u8, 0u8, 0u8), "top left")
+    check(mut run, "green quarter is mirrored", is_colour(pixels(window, t.x + t.w * 4 / 5, t.y + t.h / 5, 1, 1), 0u8, 255u8, 0u8), "top right")
+    check(mut run, "blue quarter is mirrored", is_colour(pixels(window, t.x + t.w / 5, t.y + t.h * 4 / 5, 1, 1), 0u8, 0u8, 255u8), "bottom left")
+    check(mut run, "white quarter is mirrored", is_colour(pixels(window, t.x + t.w * 4 / 5, t.y + t.h * 4 / 5, 1, 1), 255u8, 255u8, 255u8), "bottom right")
+    check(mut run, "status bar has its own background", is_colour(pixels(window, 600, 497, 1, 1), 28u8, 36u8, 56u8), "bottom row")
+    check(mut run, "a line separates it from the picture", is_colour(pixels(window, 600, 472, 1, 1), 91u8, 140u8, 255u8), "its top edge")
+    let _ = sh("import -window $window /out/window.png")
+
+    move_to(window, t.x + t.w / 4, t.y + t.h / 4)
+    let _ = sh("xdotool click 1")
+    wait(500)
+    let p = pointer()
+    check(mut run, "click jumps to the same spot on the other monitor", p.x >= 2397 && p.x <= 2403 && p.y >= 267 && p.y <= 273, "${p.x},${p.y}")
+    key("ctrl+alt+p")
+    let p = pointer()
+    check(mut run, "shortcut brings the pointer back", p.x < 1920, "${p.x},${p.y}")
+
+    let _ = sh("xsetroot -solid black")
+    wait(300)
+    paint()
+    wait(500)
+    move_to(window, t.x + t.w / 2, t.y + t.h / 2)
+    let _ = sh("xdotool click 3")
+    wait(500)
+    key("F11")
+    wait(1000)
+    let f = tile()
+    check(mut run, "focus in full screen is 1:1", f.x == 0 && f.y == 0 && f.w == 1920 && f.h == 1080, "${f.x},${f.y} ${f.w}x${f.h}")
+    let _ = sh("xdotool mousemove 100 100")
+    wait(500)
+    let shown = pixels(window, 0, 0, 1920, 1080)
+    let source = sh("convert /tmp/screen.png -crop 1920x1080+1920+0 -depth 8 rgb:-")
+    let wrong = 0u64
+    if shown.len() == source.len() {
+        for i in 0..source.len() {
+            if shown[i] != source[i] { wrong = wrong + 1 }
+        }
+    } else {
+        wrong = source.len() + 1
+    }
+    check(mut run, "every pixel matches the source", wrong == 0 && source.len() == 1920 * 1080 * 3, "$wrong bytes differ")
+    key("Escape")
+    key("F11")
+    wait(1000)
+    let t = tile()
+    check(mut run, "escape leaves focus", t.w < 1920, "${t.w}x${t.h}")
+
+    focus_window(window)
+    key("1")
+    let p = pointer()
+    check(mut run, "key 1 jumps to the remembered spot or middle", p.x >= 1920 && p.x < 3840, "${p.x},${p.y}")
+    let _ = sh("xdotool mousemove 2100 900")
+    wait(300)
+    key("ctrl+alt+p")
+    focus_window(window)
+    key("1")
+    let p = pointer()
+    check(mut run, "key 1 returns to where you were", p.x == 2100 && p.y == 900, "${p.x},${p.y}")
+    key("ctrl+alt+p")
+    focus_window(window)
+    key("t")
+    let above = has(sh("xprop -id $window _NET_WM_STATE"), "_NET_WM_STATE_ABOVE")
+    check(mut run, "T keeps the window on top", above, "_NET_WM_STATE")
+    key("t")
+    let above = has(sh("xprop -id $window _NET_WM_STATE"), "_NET_WM_STATE_ABOVE")
+    check(mut run, "T again lets it go", !above, "_NET_WM_STATE")
+    let geometry = "xdotool getwindowgeometry $window | grep Geometry"
+    let full = numbers(sh(geometry), 0)
+    key("c")
+    wait(500)
+    let small = numbers(sh(geometry), 0)
+    check(mut run, "C makes it compact", small.len() == 2 && small[0] == 264 && small[1] == 159, "${small[0]}x${small[1]}")
+    key("c")
+    wait(500)
+    let again = numbers(sh(geometry), 0)
+    check(mut run, "C again restores the size", again.len() == 2 && again[0] == full[0] && again[1] == full[1], "${again[0]}x${again[1]}")
+    let _ = sh("xdotool windowminimize --sync $window")
+    wait(1000)
+    check(mut run, "minimising pauses capture", has(app_log(), "capture paused"), "log")
+    let before = tiles_so_far()
+    cycle_colours(20)
+    key("ctrl+alt+p")
+    wait(500)
+    check(mut run, "the shortcut restores a minimised window", tiles_so_far() > before, "tiles redrawn")
+    focus_window(window)
+
+    let from = ticks()
+    wait(5000)
+    let idle = ticks() - from
+    let from = ticks()
+    cycle_colours(100)
+    let busy = ticks() - from
+    let rss = numbers(sh("grep VmRSS /proc/$$(cat /tmp/pid)/status"), 0)
+    say("INFO app CPU ticks (1/100 s): $idle over 5 still seconds, $busy over 100 changes; memory ${rss[0]} kB")
+
+    let before = count(app_log(), "tile ")
+    let first = numbers(sh("grep '^tile ' /tmp/app.log | tail -n 1"), 0)
+    let _ = sh("xdotool windowmove $window 2300 200")
+    wait(1500)
+    let now = numbers(sh("grep '^tile ' /tmp/app.log | tail -n 1"), 0)
+    check(mut run, "moving the window to the other screen swaps what it shows", count(app_log(), "tile ") > before && now[0] != first[0], "another display")
+
+    move_to(window, 20, 20)
+    focus_window(window)
+    key("ctrl+q")
+    wait(1000)
+    let status = numbers(sh("cat /tmp/status 2>/dev/null"), 0)
+    check(mut run, "quits cleanly", status.len() == 1 && status[0] == 0, "exit status")
+    check(mut run, "no X errors", !has(app_log(), "x11 error"), "log")
+}
+
+fn host_pointer() -> Box needs { Shell } {
+    let n = numbers(sh("DISPLAY=:98 xdotool getmouselocation --shell | head -n 2"), 0)
+    if n.len() < 2 { return Box {} }
+    Box { x: n[0], y: n[1] }
+}
+
+fn remote_tile() -> Box needs { Shell } {
+    let n = numbers(sh("grep -E '^tile [0-9]{13,} ' /tmp/viewer.log | tail -n 1"), 0)
+    if n.len() < 5 { return Box {} }
+    Box { x: n[1], y: n[2], w: n[3], h: n[4] }
+}
+
+/// A second X server plays the other computer, reached through a real sshd.
+fn remote(mut run: Run) needs { Shell } {
+    let _ = sh("Xvfb :98 -screen 0 1920x1080x24 -noreset >/dev/null 2>&1 &")
+    wait(1000)
+    let _ = sh("DISPLAY=:98 feh --no-fehbg --bg-fill /tmp/far.png")
+    let _ = sh("DISPLAY=:98 \"$$PORTE\" >/dev/null 2>/tmp/far.log &")
+    wait(1500)
+    let _ = sh("mkdir -p $$HOME/.config/porte && echo farbox > $$HOME/.config/porte/remotes")
+    let _ = sh("\"$$PORTE\" >/dev/null 2>/tmp/viewer.log &")
+    wait(5000)
+    check(mut run, "a remote computer connects over ssh", has(sh("cat /tmp/viewer.log"), "connected to farbox"), "log")
+    let window = "${numbers(sh("xdotool search --name '^Porte$$' | tail -n 1"), 0)[0]}"
+    let t = remote_tile()
+    check(mut run, "its screen is a tile", t.w > 300, "${t.w}x${t.h}")
+    check(mut run, "its picture arrives", is_colour(pixels(window, t.x + t.w / 4, t.y + t.h * 4 / 5, 1, 1), 255u8, 0u8, 255u8) && is_colour(pixels(window, t.x + t.w * 3 / 4, t.y + t.h * 4 / 5, 1, 1), 0u8, 255u8, 255u8), "magenta and cyan")
+    let _ = sh("DISPLAY=:98 xsetroot -solid yellow")
+    wait(800)
+    check(mut run, "and follows changes", is_colour(pixels(window, t.x + t.w / 4, t.y + t.h * 4 / 5, 1, 1), 255u8, 255u8, 0u8), "yellow")
+
+    let _ = sh("DISPLAY=:98 xev -root > /tmp/xev.log 2>&1 &")
+    wait(500)
+    move_to(window, t.x + t.w / 2, t.y + t.h / 2)
+    let _ = sh("xdotool click 1")
+    wait(1000)
+    check(mut run, "clicking it takes control", has(sh("cat /tmp/viewer.log"), "controlling "), "log")
+    let f = remote_tile()
+    move_to(window, f.x + f.w * 9 / 10, f.y + f.h * 9 / 10)
+    wait(500)
+    let p = host_pointer()
+    check(mut run, "the remote pointer follows", p.x >= 1720 && p.x <= 1735 && p.y >= 965 && p.y <= 980, "${p.x},${p.y}")
+    let _ = sh("xdotool click 1")
+    let _ = sh("xdotool key x")
+    wait(800)
+    let seen = sh("cat /tmp/xev.log")
+    check(mut run, "a click arrives there", has(seen, "ButtonPress") && has(seen, "ButtonRelease"), "xev")
+    check(mut run, "typing arrives there", has(seen, "(keysym 0x78, x)"), "xev")
+    let _ = sh("xdotool keydown ctrl keydown alt key p keyup alt keyup ctrl")
+    wait(800)
+    check(mut run, "the shortcut ends control", has(sh("cat /tmp/viewer.log"), "control ended"), "log")
+    let before = host_pointer()
+    move_to(window, 40, 40)
+    wait(500)
+    let after = host_pointer()
+    check(mut run, "and the mouse stays here", before.x == after.x && before.y == after.y, "${after.x},${after.y}")
+    check(mut run, "the other computer says it is being viewed", numbers(sh("DISPLAY=:98 xdotool search --name 'being viewed'"), 0).len() > 0, "window title")
+    let _ = sh("bash -c 'exec 3<>/dev/tcp/127.0.0.1/47900; head -c 600 /dev/zero >&3; sleep 1'")
+    wait(1500)
+    check(mut run, "a stranger does not push the viewer off", !has(sh("cat /tmp/viewer.log"), "lost farbox") && numbers(sh("DISPLAY=:98 xdotool search --name 'being viewed'"), 0).len() > 0, "log and title")
+
+    // The status bar stays under a remote screen and leads back.
+    let high = numbers(sh("xdotool getwindowgeometry --shell $window | grep HEIGHT"), 0)[0]
+    let small = remote_tile()
+    move_to(window, small.x + small.w / 2, small.y + small.h / 2)
+    let _ = sh("xdotool click 1")
+    wait(1000)
+    let ended = count(sh("cat /tmp/viewer.log"), "controlling ")
+    move_to(window, 300, high - 12)
+    let _ = sh("xdotool click 1")
+    wait(1000)
+    let back = remote_tile()
+    check(mut run, "clicking the bar ends control", ended == 2 && back.w == small.w && back.h == small.h, "${back.w}x${back.h}")
+    move_to(window, back.x + back.w / 2, back.y + back.h / 2)
+    let _ = sh("xdotool click 3")
+    wait(1000)
+    let big = remote_tile()
+    check(mut run, "right click focuses a remote screen above the bar", big.w > small.w && big.y + big.h <= high - 28, "${big.w}x${big.h}")
+    move_to(window, 300, high - 12)
+    let _ = sh("xdotool click 1")
+    wait(1000)
+    let again = remote_tile()
+    check(mut run, "and clicking the bar leaves focus", again.w == small.w && again.h == small.h, "${again.w}x${again.h}")
+    let _ = sh("pkill -f 'porte$$'")
+    wait(500)
+    check(mut run, "no X errors on either side", !has(sh("cat /tmp/far.log /tmp/viewer.log"), "x11 error"), "logs")
+}
+
+pub fn main() -> u8 {
+    provide { Shell } {
+        let run = Run {}
+        scenario(mut run)
+        let _ = sh("convert -size 960x1080 xc:magenta xc:cyan +append /tmp/far.png")
+        remote(mut run)
+        say("${run.passed}/${run.passed + run.failed} passed")
+        if run.failed == 0 { 0u8 } else { 1u8 }
+    }
+}

@@ -1,0 +1,32 @@
+namespace porte.control
+
+/// Where a number key lands on a display: the spot the pointer was last
+/// brought back from, or the middle.
+pub fn landing(display: porte.map.Rect, last: Option<porte.map.Point>) -> porte.map.Point {
+    let middle = porte.map.Point { x: display.x + display.w / 2.0, y: display.y + display.h / 2.0 }
+    let .Some(p) = last else { return middle }
+    if inside(display, p) { p } else { middle }
+}
+
+pub fn inside(r: porte.map.Rect, p: porte.map.Point) -> bool {
+    p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
+}
+
+/// Number keys count displays left to right, then top to bottom.
+pub fn comes_before(a: porte.map.Rect, b: porte.map.Rect) -> bool {
+    a.x < b.x || (a.x == b.x && a.y < b.y)
+}
+
+/// The tile a number key means, or `.None` for any other key.
+pub fn number(key: u64) -> Option<u64> {
+    if key >= 49 && key <= 57 { .Some(key - 49) } else { .None }
+}
+
+/// The corner-sized window: one column of small tiles per two displays.
+pub fn compact(count: u64) -> porte.map.Point {
+    let across = porte.map.columns(count)
+    let down = if count == 0 { 1 } else { (count + across - 1) / across }
+    let w = (across * 240).to_f64() + 12.0 * (across + 1).to_f64()
+    let h = (down * 135).to_f64() + 12.0 * (down + 1).to_f64()
+    porte.map.Point { x: w, y: h }
+}

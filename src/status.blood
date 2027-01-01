@@ -1,0 +1,20 @@
+namespace porte.status
+
+/// Height kept free for the status bar. A focused display of this machine gets
+/// the whole view, so it can be shown pixel for pixel. A focused remote screen
+/// keeps the bar, which holds the way back. A compact window has no room for it.
+pub fn height(focused: u64, remote: bool, view_w: f64) -> f64 {
+    if (focused == 0 || remote) && view_w >= 640.0 { 28.0 } else { 0.0 }
+}
+
+/// What the bar says. ASCII only: the Linux side draws it with a core X font.
+pub fn line(shown: u64, allowed: bool, on_top: bool, focused: bool, controlling: bool, viewed: bool, back: str) -> str {
+    if controlling { return "Controlling the other computer  |  Click here or press $back to go back" }
+    if focused { return "Click here or press Esc to go back" }
+    if viewed { return "SOMEONE IS VIEWING THIS COMPUTER  |  Quit Porte to stop" }
+    if !allowed { return "Screen capture is not available. Allow it, then reopen." }
+    if shown == 0 { return "Connect another display to mirror it." }
+    let keys = if shown == 1 { "1" } else { "1-$shown" }
+    let top = if on_top { "T: on top (on)" } else { "T: on top" }
+    "Click or $keys: jump  |  Right-click: focus  |  $top  |  C: compact  |  $back: back"
+}

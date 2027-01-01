@@ -1,0 +1,164 @@
+// This computer's screens for a viewer: what X11 captures and what it is told
+// to do. The protocol side is in share.blood.
+namespace porte.linux
+
+fn offers(v: Viewer) -> Vec<porte.share.Offer> {
+    let out = Vec.new<porte.share.Offer>()
+    for m in v.monitors {
+        out.push(porte.share.Offer { id: m.id, wide: m.frame.w.to_u64(), high: m.frame.h.to_u64(), name: m.name.clone() })
+    }
+    out
+}
+
+fn inject(v: Viewer, inputs: Vec<porte.share.Input>) needs { X } {
+    for input in inputs {
+        match input {
+            .Pointer { id, fx, fy } => {
+                for m in v.monitors {
+                    if m.id != id { continue }
+                    let x = m.frame.x + fx.to_f64() * (m.frame.w - 1.0) / 65535.0
+                    let y = m.frame.y + fy.to_f64() * (m.frame.h - 1.0) / 65535.0
+                    let _ = X.fake_motion(v.d, -1i32, whole(x + 0.5), whole(y + 0.5), 0)
+                }
+            }
+            .Button { button, down } => {
+                let _ = X.fake_button(v.d, button.to_u32(), if down { 1i32 } else { 0i32 }, 0)
+            }
+            .Key { key, down } => {
+                let code = X.keycode(v.d, key)
+                if code != 0u8 { let _ = X.fake_key(v.d, code.to_u32(), if down { 1i32 } else { 0i32 }, 0) }
+            }
+        }
+    }
+    let _ = X.flush(v.d)
+}
+
+/// Every descriptor the loop waits on, each with the events wanted of it.
+fn watched(app: App) -> Vec<i32> needs { X } {
+    let out = Vec.new<i32>()
+    watch(mut out, X.fd(app.v.d), false)
+    if app.host.listener >= 0i32 { watch(mut out, app.host.listener, false) }
+    if app.host.client >= 0i32 { watch(mut out, app.host.client, app.host.out.waiting()) }
+    if app.host.knock >= 0i32 { watch(mut out, app.host.knock, false) }
+    for r in app.remotes {
+        if r.fd >= 0i32 { watch(mut out, r.fd, r.out.waiting()) }
+    }
+    out
+}
+
+fn watch(mut fds: Vec<i32>, fd: i32, sending: bool) {
+    fds.push(fd)
+    // POLLIN, and POLLOUT while something is queued.
+    fds.push(if sending { 5i32 } else { 1i32 })
+}
+
+fn flush_all(mut app: App) needs { porte.link.Net } {
+    let system = porte.link.System.linux()
+    if app.host.client >= 0i32 { porte.link.flush(system, app.host.client, mut app.host.out) }
+    for i in 0..app.remotes.len() {
+        if app.remotes[i].fd >= 0i32 { porte.link.flush(system, app.remotes[i].fd, mut app.remotes[i].out) }
+    }
+}
+
+fn readable(mut app: App, fd: i32) needs { X, Sys, porte.link.Net, std.Unsafe } {
+    let system = porte.link.System.linux()
+    let viewed = app.host.trusted
+    if fd == app.host.listener {
+        porte.share.accept(mut app.host)
+    } else if fd == app.host.knock {
+        let releases = porte.share.greet(system, mut app.host, offers(app.v))
+        inject(app.v, releases)
+    } else if fd == app.host.client {
+        let inputs = porte.share.receive(mut app.host)
+        inject(app.v, inputs)
+    } else {
+        for i in 0..app.remotes.len() {
+            if app.remotes[i].fd != fd { continue }
+            let change = porte.view.receive(system, mut app.remotes, i)
+            if change.drawn.len() > 0 { app.v.dirty = true }
+            if change.news { arrange(mut app) }
+        }
+    }
+    // The window says so while someone is looking.
+    if viewed != app.host.trusted { app.v.dirty = true }
+}
+
+fn host_damaged(mut app: App, area: porte.map.Rect) {
+    for i in 0..app.host.wanted.len() {
+        for m in app.v.monitors {
+            let f = m.frame
+            if m.id == app.host.wanted[i].id && area.x < f.x + f.w && area.x + area.w > f.x && area.y < f.y + f.h && area.y + area.h > f.y {
+                app.host.wanted[i].stale = true
+            }
+        }
+    }
+}
+
+/// Sends what changed on every screen the viewer is watching and has room for.
+fn host_frames(mut app: App) needs { X, porte.link.Net, std.Unsafe } {
+    if app.host.wanted.len() == 0 { return }
+    let r = 0u64
+    let c = 0u64
+    let x = 0i32
+    let y = 0i32
+    let wx = 0i32
+    let wy = 0i32
+    let mask = 0u32
+    let _ = X.query_pointer(app.v.d, app.v.root, mut r, mut c, mut x, mut y, mut wx, mut wy, mut mask)
+    let here = porte.map.Point { x: x.to_f64(), y: y.to_f64() }
+    if here.x != app.host_pointer.x || here.y != app.host_pointer.y {
+        app.host_pointer = here
+        for i in 0..app.host.wanted.len() { app.host.wanted[i].stale = true }
+    }
+    for i in 0..app.host.wanted.len() {
+        if !app.host.wanted[i].ready || !app.host.wanted[i].stale { continue }
+        for m in app.v.monitors {
+            if m.id != app.host.wanted[i].id { continue }
+            let now = capture(app.v, m.frame, app.host.wanted[i].wide, app.host.wanted[i].high, here)
+            porte.share.frame(porte.link.System.linux(), mut app.host, i, now)
+        }
+    }
+}
+
+/// One monitor scaled to `wide` by `high`, as the pixels themselves.
+fn capture(v: Viewer, frame: porte.map.Rect, wide: u64, high: u64, pointer: porte.map.Point) -> Vec<u8> needs { X, porte.link.Net, std.Unsafe } {
+    let pixmap = X.pixmap(v.d, v.win, wide.to_u32(), high.to_u32(), v.depth)
+    let none = Vec.filled<u8>(72, 0u8)
+    let canvas = X.picture(v.d, pixmap, v.format, 0, none)
+    let sx = frame.w / wide.to_f64()
+    let sy = frame.h / high.to_f64()
+    let m = Vec.new<i32>()
+    for value in [sx, 0.0, frame.x, 0.0, sy, frame.y, 0.0, 0.0, 1.0] { m.push((value * 65536.0).to_i32()) }
+    X.transform(v.d, v.source, m)
+    let sharp = frame.w == wide.to_f64() && frame.h == high.to_f64()
+    X.filter(v.d, v.source, cstr(if sharp { "nearest" } else { "bilinear" }), 0, 0i32)
+    X.composite(v.d, 1i32, v.source, 0, canvas, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, wide.to_u32(), high.to_u32())
+    if porte.control.inside(frame, pointer) {
+        let px = whole((pointer.x - frame.x) / sx)
+        let py = whole((pointer.y - frame.y) / sy)
+        let _ = X.ink(v.d, v.gc, 0)
+        let _ = X.arc(v.d, pixmap, v.gc, px - 6i32, py - 6i32, 12u32, 12u32, 0i32, 23040i32)
+        let _ = X.ink(v.d, v.gc, rgb(255, 255, 255))
+        let _ = X.arc(v.d, pixmap, v.gc, px - 4i32, py - 4i32, 8u32, 8u32, 0i32, 23040i32)
+    }
+    let out = Vec.new<u8>()
+    let image = X.get_image(v.d, pixmap, 0i32, 0i32, wide.to_u32(), high.to_u32(), 18446744073709551615, 2i32)
+    if image != 0 {
+        // XImage keeps the pixel pointer at byte 16 and the row length at 44.
+        let data = std.ffi.Ptr.from_raw<u64>(image).add(2).read()
+        let stride = std.ffi.Ptr.from_raw<u32>(image).add(11).read().to_u64()
+        let row = wide * 4
+        if stride >= row {
+            out = Vec.filled<u8>(row * high, 0u8)
+            let into = out.view_of_mut()
+            for y in 0..high {
+                let _ = porte.link.Net.copy(mut into[y * row..(y + 1) * row], data + y * stride, row)
+            }
+        }
+        let _ = X.free_object(data)
+        let _ = X.free_object(image)
+    }
+    X.free_picture(v.d, canvas)
+    let _ = X.free_pixmap(v.d, pixmap)
+    out
+}

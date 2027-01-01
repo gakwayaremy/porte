@@ -1,0 +1,240 @@
+// What two Portes say to each other. Every message is a length, a kind and a
+// body, numbers little end first. Screens travel as the rectangle that changed,
+// compressed, so a still screen sends nothing.
+namespace porte.wire
+
+/// Bigger than any real message: a 5K frame that does not compress at all.
+pub const LIMIT: u64 = 67108864
+
+pub enum Message {
+    /// The handshake. Each side proves it knows the token without sending it.
+    Hello { nonce: Vec<u8> }
+    Challenge { nonce: Vec<u8>, proof: Vec<u8> }
+    Answer { proof: Vec<u8> }
+    Screen { id: u64, wide: u64, high: u64, name: Vec<u8> }
+    /// The viewer wants this screen at this size. A width of 0 stops it.
+    Want { id: u64, wide: u64, high: u64 }
+    Frame { id: u64, wide: u64, high: u64, patch: Patch }
+    /// The viewer has drawn the last frame and can take another.
+    Seen { id: u64 }
+    /// `fx` and `fy` run from 0 to 65535 across the screen, whatever its size.
+    Pointer { id: u64, fx: u64, fy: u64 }
+    Button { button: u64, down: bool }
+    /// `key` is an X11 keysym; each system translates to its own codes.
+    Key { key: u64, down: bool }
+}
+
+/// A rectangle of 32 bit pixels, compressed.
+pub struct Patch { pub x: u64, pub y: u64, pub w: u64, pub h: u64, pub packed: Vec<u8> }
+
+fn put(mut out: Vec<u8>, bytes: u64, value: u64) {
+    for i in 0..bytes { out.push(((value >> (8 * i)) & 255).to_u8()) }
+}
+
+fn put_all(mut out: Vec<u8>, data: Vec<u8>) {
+    put(mut out, 4, data.len())
+    for b in data { out.push(b) }
+}
+
+struct Reader { at: u64, bad: bool = false }
+
+fn take(data: Vec<u8>, mut r: Reader, bytes: u64) -> u64 {
+    if r.bad || data.len() - r.at < bytes {
+        r.bad = true
+        return 0
+    }
+    loop (i: u64 = 0, out: u64 = 0) {
+        if i == bytes {
+            r.at = r.at + bytes
+            break out
+        }
+        continue(i + 1, out | (data[r.at + i].to_u64() << (8 * i)))
+    }
+}
+
+fn take_all(data: Vec<u8>, mut r: Reader) -> Vec<u8> {
+    let n = take(data, mut r, 4)
+    let out = Vec.new<u8>()
+    if r.bad || data.len() - r.at < n {
+        r.bad = true
+        return out
+    }
+    for i in 0..n { out.push(data[r.at + i]) }
+    r.at = r.at + n
+    out
+}
+
+pub fn encode(message: Message) -> Vec<u8> {
+    let body = Vec.new<u8>()
+    let kind = match message {
+        .Hello { nonce } => {
+            put_all(mut body, nonce)
+            1u64
+        }
+        .Challenge { nonce, proof } => {
+            put_all(mut body, nonce)
+            put_all(mut body, proof)
+            9
+        }
+        .Answer { proof } => {
+            put_all(mut body, proof)
+            10
+        }
+        .Screen { id, wide, high, name } => {
+            put(mut body, 8, id)
+            put(mut body, 4, wide)
+            put(mut body, 4, high)
+            put_all(mut body, name)
+            2
+        }
+        .Want { id, wide, high } => {
+            put(mut body, 8, id)
+            put(mut body, 4, wide)
+            put(mut body, 4, high)
+            3
+        }
+        .Frame { id, wide, high, patch } => {
+            put(mut body, 8, id)
+            put(mut body, 4, wide)
+            put(mut body, 4, high)
+            put(mut body, 4, patch.x)
+            put(mut body, 4, patch.y)
+            put(mut body, 4, patch.w)
+            put(mut body, 4, patch.h)
+            put_all(mut body, patch.packed)
+            4
+        }
+        .Seen { id } => {
+            put(mut body, 8, id)
+            5
+        }
+        .Pointer { id, fx, fy } => {
+            put(mut body, 8, id)
+            put(mut body, 2, fx)
+            put(mut body, 2, fy)
+            6
+        }
+        .Button { button, down } => {
+            put(mut body, 1, button)
+            put(mut body, 1, if down { 1 } else { 0 })
+            7
+        }
+        .Key { key, down } => {
+            put(mut body, 4, key)
+            put(mut body, 1, if down { 1 } else { 0 })
+            8
+        }
+    }
+    let out = Vec.new<u8>()
+    put(mut out, 4, body.len() + 1)
+    put(mut out, 1, kind)
+    for b in body { out.push(b) }
+    out
+}
+
+pub enum Next {
+    /// The rest of the message has not arrived.
+    More
+    /// Not something a Porte sends: close the connection.
+    Broken
+    Got { message: Message, used: u64 }
+}
+
+pub fn decode(data: Vec<u8>) -> Next {
+    let r = Reader { at: 0 }
+    let length = take(data, mut r, 4)
+    if r.bad { return .More }
+    if length == 0 || length > LIMIT { return .Broken }
+    if data.len() - 4 < length { return .More }
+    let used = 4 + length
+    let kind = take(data, mut r, 1)
+    let message: Message = match kind {
+        1 => .Hello { nonce: take_all(data, mut r) }
+        9 => {
+            let nonce = take_all(data, mut r)
+            .Challenge { nonce: nonce, proof: take_all(data, mut r) }
+        }
+        10 => .Answer { proof: take_all(data, mut r) }
+        2 => {
+            let id = take(data, mut r, 8)
+            let wide = take(data, mut r, 4)
+            let high = take(data, mut r, 4)
+            .Screen { id: id, wide: wide, high: high, name: take_all(data, mut r) }
+        }
+        3 => {
+            let id = take(data, mut r, 8)
+            let wide = take(data, mut r, 4)
+            .Want { id: id, wide: wide, high: take(data, mut r, 4) }
+        }
+        4 => {
+            let id = take(data, mut r, 8)
+            let wide = take(data, mut r, 4)
+            let high = take(data, mut r, 4)
+            let x = take(data, mut r, 4)
+            let y = take(data, mut r, 4)
+            let w = take(data, mut r, 4)
+            let h = take(data, mut r, 4)
+            .Frame { id: id, wide: wide, high: high, patch: Patch { x: x, y: y, w: w, h: h, packed: take_all(data, mut r) } }
+        }
+        5 => .Seen { id: take(data, mut r, 8) }
+        6 => {
+            let id = take(data, mut r, 8)
+            let fx = take(data, mut r, 2)
+            .Pointer { id: id, fx: fx, fy: take(data, mut r, 2) }
+        }
+        7 => {
+            let button = take(data, mut r, 1)
+            .Button { button: button, down: take(data, mut r, 1) != 0 }
+        }
+        8 => {
+            let key = take(data, mut r, 4)
+            .Key { key: key, down: take(data, mut r, 1) != 0 }
+        }
+        _ => return .Broken
+    }
+    if r.bad || r.at != used { return .Broken }
+    .Got { message: message, used: used }
+}
+
+/// The smallest rectangle of `now` that differs from `before`, or all of it when
+/// there is no usable `before`. Pixels are 4 bytes, rows touching.
+pub fn patch(before: Vec<u8>, now: Vec<u8>, wide: u64, high: u64) -> Option<Patch> {
+    let row = wide * 4
+    assert now.len() == row * high
+    let left = wide
+    let right = 0u64
+    let top = high
+    let bottom = 0u64
+    let fresh = before.len() != now.len()
+    for y in 0..high {
+        for x in 0..wide {
+            let at = y * row + x * 4
+            if fresh || before[at] != now[at] || before[at + 1] != now[at + 1] || before[at + 2] != now[at + 2] {
+                if x < left { left = x }
+                if x + 1 > right { right = x + 1 }
+                if y < top { top = y }
+                bottom = y + 1
+            }
+        }
+    }
+    if right == 0 { return .None }
+    let cut = Vec.new<u8>()
+    for y in top..bottom {
+        for i in (left * 4)..(right * 4) { cut.push(now[y * row + i]) }
+    }
+    .Some(Patch { x: left, y: top, w: right - left, h: bottom - top, packed: std.compress.zstd.compress(cut) })
+}
+
+/// Draws a patch into `screen`. False when it does not fit or does not unpack,
+/// which leaves `screen` as it was.
+pub fn apply(mut screen: Vec<u8>, wide: u64, high: u64, patch: Patch) -> bool {
+    if screen.len() != wide * high * 4 { return false }
+    if patch.w > wide || patch.h > high || patch.x > wide - patch.w || patch.y > high - patch.h { return false }
+    let size = patch.w * patch.h * 4
+    let cut = try { std.compress.zstd.decompress(patch.packed, size)? } catch { _ => return false }
+    if cut.len() != size { return false }
+    for y in 0..patch.h {
+        for i in 0..patch.w * 4 { screen[(patch.y + y) * wide * 4 + patch.x * 4 + i] = cut[y * patch.w * 4 + i] }
+    }
+    true
+}

@@ -1,0 +1,16 @@
+namespace porte.link
+
+fn bytes(text: str) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for b in std.bytes.of_str(text) { out.push(b) }
+    out
+}
+
+test "a remote is a plain ssh name" {
+    assert safe_host(bytes("my-mac"))
+    assert safe_host(bytes("user@host.local"))
+    assert !safe_host(bytes("host;rm"))
+    assert !safe_host(bytes("$$x"))
+    assert !safe_host(bytes("-oProxyCommand"))
+    assert !safe_host(bytes(""))
+}

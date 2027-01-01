@@ -1,0 +1,232 @@
+// Serving this computer's screens to one other Porte, the part every system has
+// in common. Nothing listens beyond 127.0.0.1, and a viewer has to know the
+// token in this user's config folder, so getting in takes SSH access as this
+// user. Each system captures the screens and carries out the `Input`.
+namespace porte.share
+
+struct Wanted { id: u64, wide: u64, high: u64, sent: Vec<u8>, ready: bool = true, stale: bool = true }
+
+pub struct Host {
+    listener: i32 = -1i32
+    client: i32 = -1i32
+    trusted: bool = false
+    /// A connection that has not proved it knows the token. It is kept apart, so
+    /// a stranger cannot push the real viewer off.
+    knock: i32 = -1i32
+    knock_pending: Vec<u8>
+    asked: Vec<u8>
+    told: Vec<u8>
+    token: Vec<u8>
+    pending: Vec<u8>
+    out: porte.link.Out
+    wanted: Vec<Wanted>
+    held_keys: Vec<u64>
+    held_buttons: Vec<u64>
+}
+
+/// A screen this computer has, as told to a viewer.
+pub struct Offer { id: u64, wide: u64, high: u64, name: Vec<u8> }
+
+/// What the viewer did, to be done here.
+pub enum Input {
+    Pointer { id: u64, fx: u64, fy: u64 }
+    Button { button: u64, down: bool }
+    Key { key: u64, down: bool }
+}
+
+pub fn open(system: porte.link.System) -> Host needs { porte.link.Net } {
+    let command = "umask 077; d=\"$$HOME/.config/porte\"; mkdir -p \"$$d\"; [ -s \"$$d/token\" ] || od -An -N24 -tx1 /dev/urandom | tr -d ' \\n' > \"$$d/token\"; cat \"$$d/token\""
+    let token = Vec.new<u8>()
+    let file = porte.link.Net.open(porte.link.cstr(command), porte.link.cstr("r"))
+    if file != 0 {
+        token = porte.link.read_line(file)
+        let _ = porte.link.Net.done(file)
+    }
+    let listener = if token.len() >= 32 { porte.link.serve(system, porte.link.PORT) } else { -1i32 }
+    porte.link.say(if listener >= 0i32 { "sharing on this machine\n" } else { "not sharing: the port is taken\n" })
+    Host {
+        listener: listener,
+        token: move token,
+        knock_pending: Vec.new<u8>(),
+        asked: Vec.new<u8>(),
+        told: Vec.new<u8>(),
+        pending: Vec.new<u8>(),
+        out: porte.link.Out.new(),
+        wanted: Vec.new<Wanted>(),
+        held_keys: Vec.new<u64>(),
+        held_buttons: Vec.new<u64>(),
+    }
+}
+
+/// Hears a new connection out. The current viewer stays until it proves itself.
+pub fn accept(mut host: Host) needs { porte.link.Net } {
+    let client = porte.link.Net.accept(host.listener, 0, 0)
+    if client < 0i32 { return }
+    turn_away(mut host)
+    host.knock = client
+}
+
+fn turn_away(mut host: Host) needs { porte.link.Net } {
+    if host.knock >= 0i32 { let _ = porte.link.Net.close(host.knock) }
+    host.knock = -1i32
+    host.knock_pending = Vec.new<u8>()
+    host.asked = Vec.new<u8>()
+    host.told = Vec.new<u8>()
+}
+
+/// What one side sends to show it knows the token. `side` keeps one side's
+/// proof from being handed back as the other's.
+pub fn proof(token: Vec<u8>, side: u8, asked: Vec<u8>, told: Vec<u8>) -> Vec<u8> {
+    let data = Vec.new<u8>()
+    data.push(side)
+    for b in asked { data.push(b) }
+    for b in told { data.push(b) }
+    let mac = std.crypto.hmac_sha256(token[0..token.len()], data[0..data.len()])
+    let out = Vec.new<u8>()
+    for i in 0..32u64 { out.push(mac[i]) }
+    out
+}
+
+pub const HOST_SIDE: u8 = 72u8
+pub const VIEWER_SIDE: u8 = 86u8
+
+/// Reads the handshake; call it when the new connection is readable. What comes
+/// back releases what the replaced viewer held.
+pub fn greet(system: porte.link.System, mut host: Host, screens: Vec<Offer>) -> Vec<Input> needs { porte.link.Net } {
+    let none = Vec.new<Input>()
+    // A handshake is small, so anything long is not one.
+    if !porte.link.fill(host.knock, mut host.knock_pending) || host.knock_pending.len() > 256 {
+        turn_away(mut host)
+        return none
+    }
+    loop {
+        match porte.wire.decode(host.knock_pending) {
+            .More => break
+            .Broken => {
+                turn_away(mut host)
+                break
+            }
+            .Got { message, used } => {
+                porte.link.drop_front(mut host.knock_pending, used)
+                if message is .Hello { nonce } && host.asked.len() == 0 && nonce.len() >= 32 {
+                    host.asked = nonce.clone()
+                    host.told = porte.link.nonce()
+                    let out = porte.link.Out.new()
+                    porte.link.queue(system, host.knock, mut out, .Challenge { nonce: host.told.clone(), proof: proof(host.token, HOST_SIDE, host.asked, host.told) })
+                    continue
+                }
+                let good = if message is .Answer { proof: got } { host.asked.len() > 0 && host.told.len() >= 32 && same(got, proof(host.token, VIEWER_SIDE, host.asked, host.told)) } else { false }
+                if !good {
+                    turn_away(mut host)
+                    break
+                }
+                let releases = hang_up(mut host)
+                host.client = host.knock
+                host.knock = -1i32
+                host.pending = host.knock_pending.clone()
+                host.trusted = true
+                turn_away(mut host)
+                porte.link.say("a viewer connected\n")
+                for s in screens {
+                    porte.link.queue(system, host.client, mut host.out, .Screen { id: s.id, wide: s.wide, high: s.high, name: s.name.clone() })
+                }
+                return releases
+            }
+        }
+    }
+    none
+}
+
+/// Lets go of the connection. What comes back releases whatever it held down.
+pub fn hang_up(mut host: Host) -> Vec<Input> needs { porte.link.Net } {
+    let releases = Vec.new<Input>()
+    for key in host.held_keys { releases.push(.Key { key: key, down: false }) }
+    for button in host.held_buttons { releases.push(.Button { button: button, down: false }) }
+    if host.client >= 0i32 { let _ = porte.link.Net.close(host.client) }
+    host.client = -1i32
+    host.trusted = false
+    host.pending = Vec.new<u8>()
+    host.out = porte.link.Out.new()
+    host.wanted = Vec.new<Wanted>()
+    host.held_keys = Vec.new<u64>()
+    host.held_buttons = Vec.new<u64>()
+    releases
+}
+
+/// Reads what the viewer sent; call it when the connection is readable.
+pub fn receive(mut host: Host) -> Vec<Input> needs { porte.link.Net } {
+    if !porte.link.fill(host.client, mut host.pending) { return hang_up(mut host) }
+    let inputs = Vec.new<Input>()
+    loop {
+        match porte.wire.decode(host.pending) {
+            .More => break
+            .Broken => return hang_up(mut host)
+            .Got { message, used } => {
+                porte.link.drop_front(mut host.pending, used)
+                hear(mut host, message, mut inputs)
+            }
+        }
+    }
+    inputs
+}
+
+fn same(a: Vec<u8>, b: Vec<u8>) -> bool {
+    if a.len() != b.len() { return false }
+    let different = 0u8
+    for i in 0..a.len() { different = different | (a[i] ^ b[i]) }
+    different == 0u8
+}
+
+fn hear(mut host: Host, message: porte.wire.Message, mut inputs: Vec<Input>) {
+    match message {
+        .Want { id, wide, high } => {
+            let kept = Vec.new<Wanted>()
+            for w in host.wanted {
+                if w.id != id { kept.push(w.clone()) }
+            }
+            if wide > 0 && high > 0 && wide <= 8192 && high <= 8192 {
+                kept.push(Wanted { id: id, wide: wide, high: high, sent: Vec.new<u8>() })
+            }
+            host.wanted = kept
+        }
+        .Seen { id } => {
+            for i in 0..host.wanted.len() {
+                if host.wanted[i].id == id { host.wanted[i].ready = true }
+            }
+        }
+        .Pointer { id, fx, fy } => inputs.push(.Pointer { id: id, fx: fx, fy: fy })
+        .Button { button, down } => {
+            if button < 1 || button > 9 { return }
+            hold(mut host.held_buttons, button, down)
+            inputs.push(.Button { button: button, down: down })
+        }
+        .Key { key, down } => {
+            hold(mut host.held_keys, key, down)
+            inputs.push(.Key { key: key, down: down })
+        }
+        _ => {}
+    }
+}
+
+pub fn hold(mut held: Vec<u64>, code: u64, down: bool) {
+    let kept = Vec.new<u64>()
+    for k in held {
+        if k != code { kept.push(k) }
+    }
+    if down { kept.push(code) }
+    held = kept
+}
+
+/// Sends what of `now`, the pixels of the `i`th wanted screen, is new.
+pub fn frame(system: porte.link.System, mut host: Host, i: u64, now: Vec<u8>) needs { porte.link.Net } {
+    let id = host.wanted[i].id
+    let wide = host.wanted[i].wide
+    let high = host.wanted[i].high
+    if now.len() != wide * high * 4 { return }
+    host.wanted[i].stale = false
+    if porte.wire.patch(host.wanted[i].sent, now, wide, high) is .Some(patch) {
+        host.wanted[i].ready = false
+        host.wanted[i].sent = now.clone()
+        porte.link.queue(system, host.client, mut host.out, .Frame { id: id, wide: wide, high: high, patch: move patch })
+    }
+}

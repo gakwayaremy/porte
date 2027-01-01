@@ -1,0 +1,91 @@
+namespace porte.map
+
+// The layout read from a real Mac: main, one to the left, one above.
+fn main_screen() -> Rect { Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 } }
+fn left_screen() -> Rect { Rect { x: -1920.0, y: 0.0, w: 1920.0, h: 1080.0 } }
+fn top_screen() -> Rect { Rect { x: -585.0, y: -1080.0, w: 1920.0, h: 1080.0 } }
+fn tile() -> Rect { Rect { x: 10.0, y: 20.0, w: 480.0, h: 270.0 } }
+
+fn lands(display: Rect, at: Point, x: f64, y: f64) -> bool {
+    let .Some(p) = jump(tile(), display, at) else { return false }
+    p.x == x && p.y == y
+}
+
+test "centre of a tile is the centre of its display" {
+    assert lands(main_screen(), Point { x: 250.0, y: 155.0 }, 960.0, 540.0)
+}
+
+test "a display to the left has negative x" {
+    assert lands(left_screen(), Point { x: 10.0, y: 20.0 }, -1920.0, 0.0)
+}
+
+test "a display above has negative y" {
+    assert lands(top_screen(), Point { x: 250.0, y: 155.0 }, 375.0, -540.0)
+}
+
+test "clicks outside the picture do nothing" {
+    assert jump(tile(), main_screen(), Point { x: 9.0, y: 155.0 }) is .None
+    assert jump(tile(), main_screen(), Point { x: 250.0, y: 290.0 }) is .None
+    assert jump(tile(), main_screen(), Point { x: 490.0, y: 155.0 }) is .None
+}
+
+test "a wide cell is pillarboxed" {
+    let r = fit(Rect { x: 0.0, y: 0.0, w: 2000.0, h: 540.0 }, 1920.0, 1080.0)
+    assert r.w == 960.0 && r.h == 540.0 && r.x == 520.0 && r.y == 0.0
+}
+
+test "grid grows as displays are added" {
+    assert columns(1) == 1
+    assert columns(2) == 2
+    assert columns(4) == 2
+    assert columns(5) == 3
+    let second = cell(1030.0, 600.0, 2, 1, 10.0)
+    assert second.x == 520.0 && second.y == 10.0 && second.w == 500.0 && second.h == 580.0
+}
+
+test "a jump always lands on its own display" (seed: u64, mut t: std.Tape) {
+    let px = tile().x + t.pick(480).to_f64()
+    let py = tile().y + t.pick(270).to_f64()
+    let .Some(p) = jump(tile(), top_screen(), Point { x: px, y: py }) else { assert false; return }
+    let d = top_screen()
+    assert p.x >= d.x && p.x < d.x + d.w && p.y >= d.y && p.y < d.y + d.h
+}
+
+test "tiles sit on whole pixels" {
+    let r = snap(Rect { x: 12.4, y: 86.9, w: 582.7, h: 327.75 }, 1.0)
+    assert r.x == 12.0 && r.y == 86.0 && r.w == 582.0 && r.h == 327.0
+    let retina = snap(Rect { x: 12.6, y: 0.0, w: 100.3, h: 50.0 }, 2.0)
+    assert retina.x == 12.5 && retina.w == 100.0
+}
+
+test "capture follows the tile up to the display's own size" {
+    assert pixels(582.0, 1.0, 1920) == 582
+    assert pixels(948.0, 2.0, 1920) == 1896
+    assert pixels(1920.0, 1.0, 1920) == 1920
+    assert pixels(2560.0, 2.0, 1920) == 1920
+}
+
+test "right click focuses and unfocuses" {
+    assert toggle(0, 4) == 4
+    assert toggle(4, 4) == 0
+    assert toggle(4, 8) == 8
+}
+
+test "a full screen view of one 1080p display is pixel for pixel" {
+    let at = snap(fit(cell(1920.0, 1080.0, 1, 0, 0.0), 1920.0, 1080.0), 1.0)
+    assert at.x == 0.0 && at.y == 0.0 && pixels(at.w, 1.0, 1920) == 1920 && pixels(at.h, 1.0, 1080) == 1080
+}
+
+test "tiles never leave the view or overlap" (seed: u64, mut t: std.Tape) {
+    let w = 400.0 + t.pick(3000).to_f64()
+    let h = 300.0 + t.pick(2000).to_f64()
+    let count = 1 + t.pick(8)
+    let first = t.pick(count)
+    let second = t.pick(count)
+    let a = cell(w, h, count, first, 12.0)
+    let b = cell(w, h, count, second, 12.0)
+    assert a.x >= 0.0 && a.y >= 0.0 && a.x + a.w <= w + 0.001 && a.y + a.h <= h + 0.001
+    if first != second {
+        assert a.x + a.w <= b.x + 0.001 || b.x + b.w <= a.x + 0.001 || a.y + a.h <= b.y + 0.001 || b.y + b.h <= a.y + 0.001
+    }
+}

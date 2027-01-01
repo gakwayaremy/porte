@@ -1,0 +1,982 @@
+// macOS in Blood: AppKit, ScreenCaptureKit and CoreGraphics called directly.
+// Each frame's IOSurface goes straight onto a CALayer, so pixels are not copied
+// through this process. The event loop reads clicks and keys itself; the few
+// callbacks only use their arguments, and post an event back to the loop.
+namespace porte.mac
+
+@repr(transparent) @derive(Copy)
+pub struct Obj { priv raw: u64 }
+
+@repr(C) @derive(Copy)
+pub struct Point { x: f64, y: f64 }
+@repr(C) @derive(Copy)
+pub struct Size { w: f64, h: f64 }
+@repr(C) @derive(Copy)
+pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
+@repr(C) @derive(Copy)
+pub struct Time { value: i64, scale: i32, flags: u32, epoch: i64 }
+@repr(C) @derive(Copy)
+pub struct HotKeyId { signature: u32, id: u32 }
+
+pub extern service Rt {
+    fn class(@ptr name: [u8]) -> Option<Obj> = "objc_getClass"
+    fn sel(@ptr name: [u8]) -> u64 = "sel_registerName"
+    fn new_class(parent: Obj, @ptr name: [u8], extra: u64) -> Option<Obj> = "objc_allocateClassPair"
+    fn add_method(class: Obj, sel: u64, imp: std.ffi.CFn<fn(u64, u64, u64, u64, i64) -> ()>, @ptr types: [u8]) -> u8 = "class_addMethod"
+    fn add_error_method(class: Obj, sel: u64, imp: std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>, @ptr types: [u8]) -> u8 = "class_addMethod"
+    fn register(class: Obj) = "objc_registerClassPair"
+    fn associate(object: u64, key: u64, value: u64, policy: u64) = "objc_setAssociatedObject"
+    fn associated(object: u64, key: u64) -> u64 = "objc_getAssociatedObject"
+    fn release(object: Obj) = "objc_release"
+    fn retain_raw(object: u64) -> u64 = "objc_retain"
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn drain(pool: u64) = "objc_autoreleasePoolPop"
+
+    @c_symbol("porte_frame")
+    fn frame_imp() -> std.ffi.CFn<fn(u64, u64, u64, u64, i64) -> ()>
+    @c_symbol("porte_stopped")
+    fn stopped_imp() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>
+    @c_symbol("porte_hotkey")
+    fn hotkey_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+}
+
+pub extern service Kit {
+    @objc("new") fn new(class: Obj) -> Obj
+    @objc("alloc") fn alloc(class: Obj) -> Obj
+    @objc("init") fn init(o: Obj) -> Obj
+
+    @objc("stringWithUTF8String:") fn string(class: Obj, @ptr bytes: [u8]) -> Obj
+    @objc("UTF8String") fn utf8(s: Obj) -> u64
+    @objc("dictionaryWithObject:forKey:") fn dictionary(class: Obj, value: Obj, key: Obj) -> Obj
+    @objc("numberWithBool:") fn boolean(class: Obj, value: u8) -> Obj
+    @objc("setAcceptsMouseMovedEvents:") fn mouse_moves(window: Obj, on: u8)
+    @objc("isActive") fn is_active(app: Obj) -> u8
+    @objc("scrollingDeltaX") fn scrolled_x(event: Obj) -> f64
+    @objc("scrollingDeltaY") fn scrolled_y(event: Obj) -> f64
+    @objc("hasPreciseScrollingDeltas") fn precise(event: Obj) -> u8
+    @objc("array") fn array(class: Obj) -> Obj
+    @objc("addObject:") fn add(list: Obj, item: Obj)
+    @objc("count") fn count(list: Obj) -> u64
+    @objc("objectAtIndex:") fn item(list: Obj, at: u64) -> Obj
+    @objc("objectForKey:") fn lookup(map: Obj, key: Obj) -> Option<Obj>
+    @objc("intValue") fn int_value(n: Obj) -> i32
+    @objc("unsignedIntValue") fn uint_value(n: Obj) -> u32
+
+    @objc("sharedApplication") fn shared_app(class: Obj) -> Obj
+    @objc("setActivationPolicy:") fn policy(app: Obj, policy: i64) -> u8
+    @objc("finishLaunching") fn finish_launching(app: Obj)
+    @objc("setMainMenu:") fn set_menu(app: Obj, menu: Obj)
+    @objc("activateIgnoringOtherApps:") fn activate_me(app: Obj, force: u8)
+    @objc("unhide:") fn unhide(app: Obj, sender: u64)
+    @objc("isHidden") fn app_hidden(app: Obj) -> u8
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next_event(app: Obj, mask: u64, until: Obj, mode: Obj, dequeue: u8) -> Option<Obj>
+    @objc("sendEvent:") fn send_event(app: Obj, event: Obj)
+    @objc("postEvent:atStart:") fn post(app: Obj, event: Obj, first: u8)
+    @objc("yieldActivationToApplication:") fn yield_to(app: Obj, other: Obj)
+    @objc("dateWithTimeIntervalSinceNow:") fn date_in(class: Obj, seconds: f64) -> Obj
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+    fn other_event(class: Obj, kind: u64, move at: Point, flags: u64, time: f64, window: i64, context: u64, subtype: i16, data1: i64, data2: i64) -> Obj
+
+    @objc("type") fn kind(event: Obj) -> u64
+    @objc("subtype") fn subtype(event: Obj) -> i16
+    @objc("data1") fn data(event: Obj) -> i64
+    @objc("data2") fn more(event: Obj) -> i64
+    @objc("keyCode") fn key_code(event: Obj) -> u16
+    @objc("modifierFlags") fn flags(event: Obj) -> u64
+    @objc("charactersIgnoringModifiers") fn characters(event: Obj) -> Obj
+    @objc("characterAtIndex:") fn character(s: Obj, at: u64) -> u16
+    @objc("length") fn length(s: Obj) -> u64
+    @objc("locationInWindow") fn location(event: Obj) -> Point
+    @objc("window") fn event_window(event: Obj) -> Option<Obj>
+
+    @objc("initWithContentRect:styleMask:backing:defer:") fn window_with(window: Obj, move frame: Rect, style: u64, backing: u64, later: u8) -> Obj
+    @objc("setTitle:") fn set_title(o: Obj, title: Obj)
+    @objc("setReleasedWhenClosed:") fn keep_when_closed(window: Obj, release: u8)
+    @objc("contentView") fn content_view(window: Obj) -> Obj
+    @objc("setWantsLayer:") fn wants_layer(view: Obj, on: u8)
+    @objc("layer") fn layer(view: Obj) -> Obj
+    @objc("bounds") fn bounds(view: Obj) -> Rect
+    @objc("center") fn center(window: Obj)
+    @objc("makeKeyAndOrderFront:") fn show_window(window: Obj, sender: u64)
+    @objc("isVisible") fn is_visible(window: Obj) -> u8
+    @objc("isMiniaturized") fn is_minimised(window: Obj) -> u8
+    @objc("deminiaturize:") fn restore(window: Obj, sender: u64)
+    @objc("occlusionState") fn occlusion(window: Obj) -> u64
+    @objc("backingScaleFactor") fn scale(window: Obj) -> f64
+    @objc("screen") fn screen_of(window: Obj) -> Option<Obj>
+    @objc("styleMask") fn style_mask(window: Obj) -> u64
+    @objc("frame") fn frame(window: Obj) -> Rect
+    @objc("frameRectForContentRect:") fn frame_for(window: Obj, move content: Rect) -> Rect
+    @objc("setFrame:display:") fn set_window_frame(window: Obj, move frame: Rect, display: u8)
+    @objc("setContentSize:") fn set_content_size(window: Obj, move size: Size)
+    @objc("setLevel:") fn set_level(window: Obj, level: i64)
+    @objc("setCollectionBehavior:") fn behaviour(window: Obj, bits: u64)
+    @objc("toggleFullScreen:") fn full_screen(window: Obj, sender: u64)
+    @objc("setBackgroundColor:") fn window_colour(window: Obj, colour: Obj)
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn colour(class: Obj, r: f64, g: f64, b: f64, a: f64) -> Obj
+
+    @objc("screens") fn screens(class: Obj) -> Obj
+    @objc("deviceDescription") fn description(screen: Obj) -> Obj
+    @objc("localizedName") fn screen_name(screen: Obj) -> Obj
+
+    @objc("addItem:") fn add_item(menu: Obj, item: Obj)
+    @objc("addItemWithTitle:action:keyEquivalent:") fn menu_item(menu: Obj, title: Obj, action: u64, key: Obj) -> Obj
+    @objc("setKeyEquivalentModifierMask:") fn key_mask(item: Obj, mask: u64)
+    @objc("setSubmenu:") fn submenu(item: Obj, menu: Obj)
+
+    @objc("begin") fn begin(class: Obj)
+    @objc("commit") fn commit(class: Obj)
+    @objc("setDisableActions:") fn no_animation(class: Obj, on: u8)
+    @objc("setFrame:") fn place(layer: Obj, move frame: Rect)
+    @objc("addSublayer:") fn add_layer(layer: Obj, child: Obj)
+    @objc("removeFromSuperlayer") fn remove_layer(layer: Obj)
+    @objc("setContents:") fn contents(layer: Obj, value: u64)
+    @objc("contents") fn current_contents(layer: Obj) -> u64
+    @objc("setBackgroundColor:") fn background(layer: Obj, colour: u64)
+    @objc("setForegroundColor:") fn foreground(layer: Obj, colour: u64)
+    @objc("setString:") fn text(layer: Obj, value: Obj)
+    @objc("setFontSize:") fn font_size(layer: Obj, size: f64)
+    @objc("setAlignmentMode:") fn align(layer: Obj, mode: Obj)
+    @objc("setContentsScale:") fn contents_scale(layer: Obj, scale: f64)
+    @objc("setHidden:") fn hidden(layer: Obj, on: u8)
+
+    @objc("openURL:") fn open_url(workspace: Obj, url: Obj) -> u8
+    @objc("sharedWorkspace") fn workspace(class: Obj) -> Obj
+    @objc("URLWithString:") fn url(class: Obj, text: Obj) -> Obj
+    @objc("environment") fn environment(info: Obj) -> Obj
+    @objc("processInfo") fn process_info(class: Obj) -> Obj
+
+    @objc("runningApplicationWithProcessIdentifier:") fn running(class: Obj, pid: i32) -> Option<Obj>
+    @objc("activateWithOptions:") fn activate(app: Obj, options: u64) -> u8
+
+    @objc("displays") fn displays(content: Obj) -> Obj
+    @objc("applications") fn applications(content: Obj) -> Obj
+    @objc("displayID") fn display_id(display: Obj) -> u32
+    @objc("processID") fn process_id(app: Obj) -> i32
+    @objc("initWithDisplay:excludingApplications:exceptingWindows:") fn filter(filter: Obj, display: Obj, apps: Obj, windows: Obj) -> Obj
+    @objc("setPixelFormat:") fn pixel_format(setup: Obj, value: u32)
+    @objc("setWidth:") fn set_width(setup: Obj, width: u64)
+    @objc("setHeight:") fn set_height(setup: Obj, height: u64)
+    @objc("setMinimumFrameInterval:") fn frame_interval(setup: Obj, move time: Time)
+    @objc("setShowsCursor:") fn shows_cursor(setup: Obj, on: u8)
+    @objc("setCaptureResolution:") fn resolution(setup: Obj, value: i64)
+    @objc("setColorSpaceName:") fn colour_space(setup: Obj, name: Obj)
+    @objc("initWithFilter:configuration:delegate:") fn stream(stream: Obj, filter: Obj, setup: Obj, delegate: Obj) -> Obj
+    @objc("addStreamOutput:type:sampleHandlerQueue:error:") fn add_output(stream: Obj, output: Obj, kind: i64, queue: u64, error: u64) -> u8
+    @objc("startCaptureWithCompletionHandler:") fn start_capture(stream: Obj, done: u64)
+    @objc("stopCaptureWithCompletionHandler:") fn stop_capture(stream: Obj, done: u64)
+    @objc("updateConfiguration:completionHandler:") fn update(stream: Obj, setup: Obj, done: u64)
+
+    @objc("getShareableContentWithCompletionHandler:") fn shareable(class: Obj, done: objc.OnceBlock<fn(u64, u64) -> ()>)
+    @objc_block("once") fn on_content(f: (u64, u64) -> ()) -> objc.OnceBlock<fn(u64, u64) -> ()>
+}
+
+pub extern service CG {
+    fn displays(max: u32, @ptr mut ids: [u32], mut count: u32) -> i32 = "CGGetActiveDisplayList"
+    fn bounds(id: u32) -> Rect = "CGDisplayBounds"
+    fn mode(id: u32) -> u64 = "CGDisplayCopyDisplayMode"
+    fn mode_width(mode: u64) -> u64 = "CGDisplayModeGetPixelWidth"
+    fn mode_height(mode: u64) -> u64 = "CGDisplayModeGetPixelHeight"
+    fn release(object: u64) = "CFRelease"
+    fn colour(r: f64, g: f64, b: f64, a: f64) -> u64 = "CGColorCreateGenericRGB"
+    fn warp(move to: Point) -> i32 = "CGWarpMouseCursorPosition"
+    fn associate(on: i32) -> i32 = "CGAssociateMouseAndMouseCursorPosition"
+    fn event(source: u64) -> u64 = "CGEventCreate"
+    fn event_location(event: u64) -> Point = "CGEventGetLocation"
+    fn allowed() -> u8 = "CGPreflightScreenCaptureAccess"
+    fn request() -> u8 = "CGRequestScreenCaptureAccess"
+    fn windows(options: u32, relative: u32) -> Option<Obj> = "CGWindowListCopyWindowInfo"
+    fn rect_from(map: Obj, mut out: Rect) -> u8 = "CGRectMakeWithDictionaryRepresentation"
+    fn image(sample: u64) -> u64 = "CMSampleBufferGetImageBuffer"
+    fn surface(image: u64) -> u64 = "CVPixelBufferGetIOSurface"
+    fn surface_width(surface: u64) -> u64 = "IOSurfaceGetWidth"
+    fn surface_height(surface: u64) -> u64 = "IOSurfaceGetHeight"
+    fn symbol(handle: i64, @ptr name: [u8]) -> u64 = "dlsym"
+    fn pid() -> i32 = "getpid"
+    fn event_target() -> u64 = "GetApplicationEventTarget"
+    fn install(target: u64, handler: std.ffi.CFn<fn(u64, u64, u64) -> i32>, count: u64, @ptr types: [u32], data: u64, mut out: u64) -> i32 = "InstallEventHandler"
+    fn hotkey(code: u32, modifiers: u32, move id: HotKeyId, target: u64, options: u32, mut out: u64) -> i32 = "RegisterEventHotKey"
+    fn strlen(at: u64) -> u64 = "strlen"
+    fn now() -> f64 = "CACurrentMediaTime"
+    fn retain(object: u64) -> u64 = "CFRetain"
+    fn keep_surface(surface: u64) = "IOSurfaceIncrementUseCount"
+    fn done_with(surface: u64) = "IOSurfaceDecrementUseCount"
+    fn lock(surface: u64, options: u32, seed: u64) -> i32 = "IOSurfaceLock"
+    fn unlock(surface: u64, options: u32, seed: u64) -> i32 = "IOSurfaceUnlock"
+    fn base(surface: u64) -> u64 = "IOSurfaceGetBaseAddress"
+    fn row_bytes(surface: u64) -> u64 = "IOSurfaceGetBytesPerRow"
+    fn data(allocator: u64, @ptr bytes: [u8], size: i64) -> u64 = "CFDataCreate"
+    fn provider(data: u64) -> u64 = "CGDataProviderCreateWithCFData"
+    fn space(name: Obj) -> u64 = "CGColorSpaceCreateWithName"
+    fn make_image(wide: u64, high: u64, component: u64, pixel: u64, row: u64, space: u64, info: u32, provider: u64, decode: u64, smooth: u8, intent: u32) -> u64 = "CGImageCreate"
+    fn image_width(image: u64) -> u64 = "CGImageGetWidth"
+    fn image_height(image: u64) -> u64 = "CGImageGetHeight"
+    fn trusted() -> u8 = "AXIsProcessTrusted"
+    fn trusted_asking(options: Obj) -> u8 = "AXIsProcessTrustedWithOptions"
+    fn mouse(source: u64, kind: u32, move at: Point, button: u32) -> u64 = "CGEventCreateMouseEvent"
+    fn keyboard(source: u64, key: u16, down: u8) -> u64 = "CGEventCreateKeyboardEvent"
+    fn scroll(source: u64, units: u32, wheels: u32, first: i32, second: i32, third: i32) -> u64 = "CGEventCreateScrollWheelEvent2"
+    fn set_flags(event: u64, flags: u64) = "CGEventSetFlags"
+    fn set_field(event: u64, field: u32, value: i64) = "CGEventSetIntegerValueField"
+    fn post(tap: u32, event: u64) = "CGEventPost"
+}
+
+// Subtypes of the events the callbacks post.
+const CONTENT: i16 = 1i16
+const COME_BACK: i16 = 2i16
+const STOPPED: i16 = 3i16
+const HOST_FRAME: i16 = 4i16
+/// The association key for an output's layer.
+const LAYER: u64 = 1u64
+
+fn say(line: str) needs { porte.link.Net } { porte.link.say("$line\n") }
+
+fn class(name: str) -> Obj needs { Rt } {
+    let .Some(found) = Rt.class(porte.link.cstr(name)) else {
+        let missing = false
+        assert missing
+        return Rt.class(porte.link.cstr("NSObject")) ?? class("NSObject")
+    }
+    found
+}
+
+fn ns(s: str) -> Obj needs { Rt, Kit } { Kit.string(class("NSString"), porte.link.cstr(s)) }
+
+fn app() -> Obj needs { Rt, Kit } { Kit.shared_app(class("NSApplication")) }
+
+/// Wakes the event loop from a callback, on any thread.
+fn post(subtype: i16, data: i64, more: i64) needs { Rt, Kit } {
+    let event = Kit.other_event(class("NSEvent"), 15, Point { x: 0.0, y: 0.0 }, 0, 0.0, 0i64, 0, subtype, data, more)
+    Kit.post(app(), event, 0u8)
+}
+
+// stream:didOutputSampleBuffer:ofType:
+@c_fn("porte_frame")
+pub fn on_frame(this: u64, cmd: u64, stream: u64, sample: u64, kind: i64) {
+    provide { Rt, Kit, CG, porte.link.Net } {
+        if kind != 0i64 { return }
+        let image = CG.image(sample)
+        if image == 0 { return }
+        let surface = CG.surface(image)
+        if surface == 0 { return }
+        let layer_raw = Rt.associated(this, LAYER)
+        if layer_raw == 0 {
+            let hosted = Rt.associated(this, HOSTED)
+            if hosted == 0 { return }
+            // Held until the loop has copied it.
+            let _ = CG.retain(surface)
+            CG.keep_surface(surface)
+            post(HOST_FRAME, surface.to_i64(), (hosted - 1).to_i64())
+            return
+        }
+        let layer = Obj { raw: layer_raw }
+        let transaction = class("CATransaction")
+        Kit.begin(transaction)
+        Kit.no_animation(transaction, 1u8)
+        if Kit.current_contents(layer) == 0 { say("first frame ${CG.surface_width(surface)}x${CG.surface_height(surface)}") }
+        Kit.contents(layer, surface)
+        Kit.commit(transaction)
+    }
+}
+
+// stream:didStopWithError:
+@c_fn("porte_stopped")
+pub fn on_stopped(this: u64, cmd: u64, stream: u64, error: u64) {
+    provide { Rt, Kit, porte.link.Net } {
+        say("a stream stopped")
+        post(STOPPED, stream.to_i64(), 0i64)
+    }
+}
+
+@c_fn("porte_hotkey")
+pub fn on_hotkey(next: u64, event: u64, data: u64) -> i32 {
+    provide { Rt, Kit } { post(COME_BACK, 0i64, 0i64) }
+    0i32
+}
+
+struct Shown { tile: porte.core.Tile, layer: Obj, label: Obj, output: Obj, stream: Option<Obj> = .None }
+
+struct Bar { back: Obj, line: Obj, chip: Obj, words: Obj }
+
+struct App {
+    window: Obj
+    root: Obj
+    bar: Bar
+    output_class: Obj
+    state: porte.core.State
+    shown: Vec<Shown>
+    fetching: bool = false
+    done: bool = false
+    view_w: f64 = 0.0
+    view_h: f64 = 0.0
+    signature: f64 = 0.0
+    host: porte.share.Host
+    hosted: Vec<Hosted>
+    mouse: Mouse
+    remotes: Vec<porte.view.Remote>
+    scroll_x: f64 = 0.0
+    scroll_y: f64 = 0.0
+    watched_at: f64 = 0.0
+    test_step: u64 = 0
+    ticks: u64 = 0
+}
+
+fn colour(r: u64, g: u64, b: u64, a: f64) -> u64 needs { CG } { CG.colour(r.to_f64() / 255.0, g.to_f64() / 255.0, b.to_f64() / 255.0, a) }
+
+fn layer(name: str, parent: Obj) -> Obj needs { Rt, Kit } {
+    let made = Kit.new(class(name))
+    Kit.add_layer(parent, made)
+    made
+}
+
+fn display_ids() -> Vec<u32> needs { CG } {
+    let ids = Vec.filled<u32>(16, 0u32)
+    let n = 0u32
+    let _ = CG.displays(16u32, mut ids, mut n)
+    let out = Vec.new<u32>()
+    for i in 0..n.to_u64() { out.push(ids[i]) }
+    out
+}
+
+fn number_of(screen: Obj) -> u32 needs { Rt, Kit } {
+    let .Some(n) = Kit.lookup(Kit.description(screen), ns("NSScreenNumber")) else { return 0u32 }
+    Kit.uint_value(n)
+}
+
+fn screen_title(id: u64, number: u64) -> Obj needs { Rt, Kit } {
+    let screens = Kit.screens(class("NSScreen"))
+    for i in 0..Kit.count(screens) {
+        let screen = Kit.item(screens, i)
+        if number_of(screen).to_u64() == id { return Kit.screen_name(screen) }
+    }
+    ns("Display $number")
+}
+
+fn world(a: App) -> porte.core.World needs { Rt, Kit, CG } {
+    let view = Kit.bounds(Kit.content_view(a.window))
+    let mine = if Kit.screen_of(a.window) is .Some(s) { number_of(s) } else { 0u32 }
+    let displays = Vec.new<porte.core.Display>()
+    for id in display_ids() {
+        let b = CG.bounds(id)
+        let mode = CG.mode(id)
+        let wide = if mode != 0 { CG.mode_width(mode) } else { b.w.to_u64() }
+        let high = if mode != 0 { CG.mode_height(mode) } else { b.h.to_u64() }
+        if mode != 0 { CG.release(mode) }
+        displays.push(porte.core.Display { id: id.to_u64(), frame: porte.map.Rect { x: b.x, y: b.y, w: b.w, h: b.h }, wide: wide, high: high, here: id == mine })
+    }
+    let seen = porte.core.World { view_w: view.w, view_h: view.h, scale: Kit.scale(a.window), allowed: CG.allowed() != 0u8, displays: move displays }
+    porte.view.add_displays(mut seen, a.remotes)
+    seen
+}
+
+fn setup(wide: u64, high: u64) -> Obj needs { Rt, Kit } {
+    let s = Kit.new(class("SCStreamConfiguration"))
+    Kit.set_width(s, wide)
+    Kit.set_height(s, high)
+    Kit.frame_interval(s, Time { value: 1i64, scale: 60i32, flags: 1u32, epoch: 0i64 })
+    Kit.shows_cursor(s, 1u8)
+    Kit.resolution(s, 1i64)
+    Kit.colour_space(s, ns("kCGColorSpaceSRGB"))
+    s
+}
+
+fn stop(one: Shown) needs { Rt, Kit } {
+    if one.stream is .Some(s) {
+        Kit.stop_capture(s, 0)
+        Rt.release(s)
+    }
+    Rt.associate(one.output.raw, LAYER, 0, 0)
+    Kit.remove_layer(one.layer)
+    Rt.release(one.layer)
+    Rt.release(one.label)
+    Rt.release(one.output)
+}
+
+/// Ask macOS which screens can be captured; the answer arrives as an event.
+fn fetch_content(mut a: App) needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
+    if a.fetching || CG.allowed() == 0u8 { return }
+    let waiting = false
+    for one in a.shown {
+        if one.stream is .None && !porte.view.is_remote(one.tile.id) { waiting = true }
+    }
+    for one in a.hosted {
+        if one.stream is .None { waiting = true }
+    }
+    if !waiting { return }
+    a.fetching = true
+    let done = Kit.on_content() { (content: u64, error: u64) -> () =>
+        post(CONTENT, if content == 0 { 0i64 } else { Rt.retain_raw(content).to_i64() }, 0i64)
+    }
+    Kit.shareable(class("SCShareableContent"), done)
+    objc.once_block_release(move done)
+}
+
+fn start_streams(mut a: App, content: Obj) needs { Rt, Kit, CG, porte.link.Net } {
+    let displays = Kit.displays(content)
+    let apps = Kit.applications(content)
+    let own = Kit.array(class("NSMutableArray"))
+    for i in 0..Kit.count(apps) {
+        let other = Kit.item(apps, i)
+        if Kit.process_id(other) == CG.pid() { Kit.add(own, other) }
+    }
+    let queue = CG.symbol(-2i64, porte.link.cstr("_dispatch_main_q"))
+    for i in 0..a.shown.len() {
+        if !(a.shown[i].stream is .None) { continue }
+        for d in 0..Kit.count(displays) {
+            let display = Kit.item(displays, d)
+            if Kit.display_id(display).to_u64() != a.shown[i].tile.id { continue }
+            a.shown[i].stream = capture(display, own, a.shown[i].tile.wide, a.shown[i].tile.high, a.shown[i].output, queue, false)
+        }
+    }
+    // A viewer sees the whole screen, Porte's own window included.
+    let nobody = Kit.array(class("NSMutableArray"))
+    for i in 0..a.hosted.len() {
+        if !(a.hosted[i].stream is .None) { continue }
+        for d in 0..Kit.count(displays) {
+            let display = Kit.item(displays, d)
+            if Kit.display_id(display).to_u64() != a.hosted[i].id { continue }
+            a.hosted[i].stream = capture(display, nobody, a.hosted[i].wide, a.hosted[i].high, a.hosted[i].output, queue, true)
+        }
+    }
+}
+
+fn capture(display: Obj, without: Obj, wide: u64, high: u64, output: Obj, queue: u64, pixels: bool) -> Option<Obj> needs { Rt, Kit, porte.link.Net } {
+    let filter = Kit.filter(Kit.alloc(class("SCContentFilter")), display, without, Kit.array(class("NSArray")))
+    let config = setup(wide, high)
+    // 'BGRA': what the wire carries. A layer takes the default as it is.
+    if pixels { Kit.pixel_format(config, 1111970369u32) }
+    let stream = Kit.stream(Kit.alloc(class("SCStream")), filter, config, output)
+    let made: Option<Obj> = .None
+    if Kit.add_output(stream, output, 0i64, queue, 0) != 0u8 {
+        Kit.start_capture(stream, 0)
+        made = .Some(stream)
+    } else {
+        say("stream output refused")
+    }
+    Rt.release(filter)
+    Rt.release(config)
+    made
+}
+
+/// Puts the layers and streams in line with what the core wants shown.
+fn arrange(mut a: App) needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
+    let seen = world(a)
+    let controlled = a.state.controlling
+    let tiles = porte.core.layout(mut a.state, seen)
+    // The controlled screen can vanish with keys still held.
+    if controlled != 0 && a.state.controlling == 0 { let_go(mut a, controlled) }
+    let scale = seen.scale
+    let transaction = class("CATransaction")
+    Kit.begin(transaction)
+    Kit.no_animation(transaction, 1u8)
+    let kept = Vec.new<Shown>()
+    for tile in tiles {
+        // Layers count from the bottom, the core from the top.
+        let frame = Rect { x: tile.at.x, y: seen.view_h - tile.at.y - tile.at.h, w: tile.at.w, h: tile.at.h }
+        let found: Option<u64> = .None
+        for i in 0..a.shown.len() {
+            if a.shown[i].tile.id == tile.id { found = .Some(i) }
+        }
+        let one = if found is .Some(i) {
+            let old = a.shown[i]
+            if old.stream is .Some(s) {
+                if old.tile.wide != tile.wide || old.tile.high != tile.high {
+                    let config = setup(tile.wide, tile.high)
+                    Kit.update(s, config, 0)
+                    Rt.release(config)
+                }
+            }
+            Shown { tile: tile, layer: old.layer, label: old.label, output: old.output, stream: old.stream }
+        } else {
+            let made = layer("CALayer", a.root)
+            Kit.background(made, colour(0, 0, 0, 1.0))
+            let label = layer("CATextLayer", made)
+            Kit.font_size(label, 12.0)
+            Kit.align(label, ns("center"))
+            Kit.background(label, colour(0, 0, 0, 0.65))
+            let output = Kit.new(a.output_class)
+            Rt.associate(output.raw, LAYER, made.raw, 0)
+            say("tile ${tile.id} ${tile.at.w.to_u64()}x${tile.at.h.to_u64()}")
+            Shown { tile: tile, layer: made, label: label, output: output }
+        }
+        Kit.place(one.layer, frame)
+        if porte.view.is_remote(tile.id) {
+            let name = porte.view.title(a.remotes, tile.id)
+            name.push(0u8)
+            Kit.text(one.label, Kit.string(class("NSString"), name))
+        } else {
+            Kit.text(one.label, screen_title(tile.id, tile.number))
+        }
+        Kit.contents_scale(one.label, scale)
+        Kit.place(one.label, Rect { x: 8.0, y: tile.at.h - 26.0, w: 150.0, h: 18.0 })
+        Kit.hidden(one.label, if a.state.focused == 0 { 0u8 } else { 1u8 })
+        kept.push(one)
+    }
+    for one in a.shown {
+        let still = false
+        for tile in tiles {
+            if tile.id == one.tile.id { still = true }
+        }
+        if !still { stop(one) }
+    }
+    a.shown = kept
+
+    let height = porte.status.height(a.state.focused, porte.view.is_remote(a.state.focused), seen.view_w)
+    let off = if height > 0.0 { 0u8 } else { 1u8 }
+    for part in [a.bar.back, a.bar.line, a.bar.chip, a.bar.words] {
+        Kit.hidden(part, off)
+        Kit.contents_scale(part, scale)
+    }
+    Kit.place(a.bar.back, Rect { x: 0.0, y: 0.0, w: seen.view_w, h: 30.0 })
+    Kit.place(a.bar.line, Rect { x: 0.0, y: 28.0, w: seen.view_w, h: 2.0 })
+    Kit.place(a.bar.chip, Rect { x: 8.0, y: 5.0, w: 56.0, h: 18.0 })
+    Kit.place(a.bar.words, Rect { x: 76.0, y: 5.0, w: seen.view_w - 84.0, h: 18.0 })
+    let words = porte.status.line(porte.core.others(seen).len(), seen.allowed, a.state.on_top, a.state.focused != 0, a.state.controlling != 0, a.host.trusted, "Control+Option+P")
+    Kit.text(a.bar.words, ns(words))
+    Kit.set_title(a.window, ns(if a.host.trusted { "Porte (being viewed)" } else { "Porte" }))
+    Kit.text(a.bar.chip, ns(if a.state.focused == 0 { "PORTE" } else { "BACK" }))
+    Kit.commit(transaction)
+    porte.view.want(porte.link.System.mac(), mut a.remotes, tiles)
+    fetch_content(mut a)
+}
+
+fn jump(to: porte.map.Point) needs { Rt, Kit, CG, porte.link.Net } {
+    let at = Point { x: to.x, y: to.y }
+    let status = CG.warp(at)
+    let _ = CG.associate(1i32)
+    say("jump to ${to.x.to_i64()},${to.y.to_i64()} status $status")
+    // Bring the app under the pointer to the front, without clicking it.
+    let .Some(list) = CG.windows(17u32, 0u32) else { return }
+    for i in 0..Kit.count(list) {
+        let window = Kit.item(list, i)
+        let .Some(level) = Kit.lookup(window, ns("kCGWindowLayer")) else { continue }
+        if Kit.int_value(level) != 0i32 { continue }
+        let .Some(bounds) = Kit.lookup(window, ns("kCGWindowBounds")) else { continue }
+        let area = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        if CG.rect_from(bounds, mut area) == 0u8 { continue }
+        if !porte.control.inside(porte.map.Rect { x: area.x, y: area.y, w: area.w, h: area.h }, to) { continue }
+        let .Some(owner) = Kit.lookup(window, ns("kCGWindowOwnerPID")) else { continue }
+        let pid = Kit.int_value(owner)
+        if pid == CG.pid() { continue }
+        if Kit.running(class("NSRunningApplication"), pid) is .Some(other) {
+            Kit.yield_to(app(), other)
+            say("activate: ${Kit.activate(other, 0)}")
+        }
+        break
+    }
+    CG.release(list.raw)
+}
+
+fn carry_out(a: App, action: porte.core.Action) needs { Rt, Kit, CG, porte.link.Net } {
+    match action {
+        .Nothing => {}
+        .Control { id } => say("controlling $id")
+        .Jump { to } => jump(to)
+        .OnTop { on } => {
+            Kit.set_level(a.window, if on { 3i64 } else { 0i64 })
+            say(if on { "on top 1" } else { "on top 0" })
+        }
+        .Resize { size } => {
+            if (Kit.style_mask(a.window) & 16384) == 0 {
+                // Keep the top left corner where it is.
+                let old = Kit.frame(a.window)
+                let next = Kit.frame_for(a.window, Rect { x: 0.0, y: 0.0, w: size.x, h: size.y })
+                Kit.set_window_frame(a.window, Rect { x: old.x, y: old.y + old.h - next.h, w: next.w, h: next.h }, 1u8)
+            }
+        }
+    }
+}
+
+fn send(mut a: App, event: porte.core.Event) needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
+    let tiles = Vec.new<porte.core.Tile>()
+    for one in a.shown { tiles.push(one.tile) }
+    let seen = world(a)
+    let action = porte.core.handle(mut a.state, event, seen, tiles)
+    carry_out(a, action)
+    // A resize shows up on the next tick; everything else redraws now.
+    arrange(mut a)
+}
+
+fn come_back(mut a: App) needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
+    // While controlling, the shortcut only ends control; the pointer stays.
+    if a.state.controlling != 0 {
+        let_go(mut a, a.state.controlling)
+        send(mut a, .Returned { from: porte.map.Point { x: 0.0, y: 0.0 } })
+        say("control ended")
+        return
+    }
+    let now = CG.event(0)
+    let from = CG.event_location(now)
+    CG.release(now)
+    send(mut a, .Returned { from: porte.map.Point { x: from.x, y: from.y } })
+    Kit.restore(a.window, 0)
+    Kit.unhide(app(), 0)
+    let screens = Kit.screens(class("NSScreen"))
+    let first = Kit.frame(Kit.item(screens, 0))
+    let f = Kit.frame(a.window)
+    let _ = CG.warp(Point { x: f.x + f.w / 2.0, y: first.y + first.h - (f.y + f.h / 2.0) })
+    let _ = CG.associate(1i32)
+    Kit.activate_me(app(), 1u8)
+    Kit.show_window(a.window, 0)
+    say("returned to viewer")
+}
+
+/// True when the event was ours and must not go on to AppKit.
+fn hear(mut a: App, event: Obj) -> bool needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
+    let kind = Kit.kind(event)
+    if kind == 15 {
+        let sub = Kit.subtype(event)
+        let data = Kit.data(event)
+        if sub == CONTENT {
+            a.fetching = false
+            if data != 0i64 {
+                let content = Obj { raw: data.to_u64() }
+                start_streams(mut a, content)
+                Rt.release(content)
+            }
+        } else if sub == HOST_FRAME {
+            take_surface(mut a, data.to_u64(), Kit.more(event).to_u64())
+        } else if sub == COME_BACK {
+            come_back(mut a)
+        } else if sub == STOPPED {
+            let kept = Vec.new<Shown>()
+            for one in a.shown {
+                if one.stream is .Some(s) {
+                    if s.raw == data.to_u64() {
+                        stop(one)
+                        continue
+                    }
+                }
+                kept.push(move one)
+            }
+            a.shown = kept
+            let hosted = Vec.new<Hosted>()
+            for one in a.hosted {
+                if one.stream is .Some(s) {
+                    if s.raw == data.to_u64() {
+                        stop_hosted(one)
+                        continue
+                    }
+                }
+                hosted.push(one.clone())
+            }
+            a.hosted = hosted
+            reconcile(mut a)
+            // Display sleep and screen lock stop streams; start them again.
+            arrange(mut a)
+        }
+        return true
+    }
+    let ours = if Kit.event_window(event) is .Some(w) { w.raw == a.window.raw } else { false }
+    if !ours { return false }
+    if a.state.controlling != 0 { return forward(mut a, event, kind) }
+    if kind == 1 || kind == 3 {
+        let at = Kit.location(event)
+        let view = Kit.bounds(Kit.content_view(a.window))
+        let y = view.h - at.y
+        if y < 0.0 { return false }
+        let point = porte.map.Point { x: at.x, y: y }
+        if CG.allowed() == 0u8 && y >= view.h - 30.0 {
+            let link = Kit.url(class("NSURL"), ns("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"))
+            let _ = Kit.open_url(Kit.workspace(class("NSWorkspace")), link)
+        } else if porte.view.is_remote(a.state.focused) && y >= view.h - 30.0 {
+            send(mut a, .Back)
+        } else if kind == 1 {
+            send(mut a, .Click { at: point })
+        } else {
+            send(mut a, .Focus { at: point })
+        }
+        return false
+    }
+    if kind == 10 {
+        // Command, Control and Option belong to the menus and the system.
+        if (Kit.flags(event) & 1835008) != 0 { return false }
+        if Kit.key_code(event) == 53u16 {
+            send(mut a, .Back)
+        } else {
+            let typed = Kit.characters(event)
+            if Kit.length(typed) == 1 {
+                let c = Kit.character(typed, 0).to_u64()
+                let lower = if c >= 65 && c <= 90 { c + 32 } else { c }
+                send(mut a, .Key { code: lower })
+            }
+        }
+        return true
+    }
+    false
+}
+
+/// What AppKit would tell a delegate, noticed by looking four times a second.
+fn watch(mut a: App) needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
+    // Switching away (Command+Tab) swallows the releases.
+    if a.state.controlling != 0 && Kit.is_active(app()) == 0u8 { let_go(mut a, a.state.controlling) }
+    let minimised = Kit.is_minimised(a.window) != 0u8
+    if Kit.is_visible(a.window) == 0u8 && !minimised && Kit.app_hidden(app()) == 0u8 {
+        a.done = true
+        return
+    }
+    let seen = (Kit.occlusion(a.window) & 2) != 0 && !minimised
+    if seen != a.state.visible {
+        say(if seen { "viewer visible" } else { "viewer hidden, capture paused" })
+        send(mut a, .Visible { on: seen })
+        return
+    }
+    let w = world(a)
+    let signature = porte.core.signature(w)
+    let waiting = false
+    for one in a.shown {
+        if one.stream is .None && !porte.view.is_remote(one.tile.id) { waiting = true }
+    }
+    for one in a.hosted {
+        if one.stream is .None { waiting = true }
+    }
+    if signature != a.signature || (waiting && w.allowed && !a.fetching) {
+        a.signature = signature
+        arrange(mut a)
+    }
+}
+
+// PORTE_SELFTEST=1 resizes, goes full screen and focuses, and logs the pixels each
+// frame has against the pixels its tile covers. It never moves the pointer.
+fn report(a: App, step: str) needs { Rt, Kit, CG, porte.link.Net } {
+    let seen = world(a)
+    say("SELFTEST $step: window ${seen.view_w.to_u64()}x${seen.view_h.to_u64()} tiles ${a.shown.len()}")
+    for one in a.shown {
+        let remote = porte.view.is_remote(one.tile.id)
+        let surface = Kit.current_contents(one.layer)
+        let wide = if surface == 0 { 0 } else if remote { CG.image_width(surface) } else { CG.surface_width(surface) }
+        let high = if surface == 0 { 0 } else if remote { CG.image_height(surface) } else { CG.surface_height(surface) }
+        let sharp = wide == one.tile.wide && high == one.tile.high
+        say("SELFTEST $step display ${one.tile.id} tile ${one.tile.wide}x${one.tile.high} frame ${wide}x${high}: ${if sharp { "PASS" } else { "FAIL" }}")
+    }
+}
+
+fn focus_first(mut a: App) needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
+    if a.shown.len() == 0 { return }
+    let at = a.shown[0].tile.at
+    send(mut a, .Focus { at: porte.map.Point { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 } })
+}
+
+/// Puts the window on the first mirrored display, as dragging it there would.
+fn move_to_shown(a: App) needs { Rt, Kit, CG, porte.link.Net } {
+    if a.shown.len() == 0 || porte.view.is_remote(a.shown[a.shown.len() - 1].tile.id) { return }
+    let to = a.shown[a.shown.len() - 1].tile.frame
+    let first = Kit.frame(Kit.item(Kit.screens(class("NSScreen")), 0))
+    let f = Kit.frame(a.window)
+    let x = to.x + (to.w - f.w) / 2.0
+    let y = first.h - (to.y + to.h / 2.0) - f.h / 2.0
+    say("SELFTEST moving the window to display ${a.shown[a.shown.len() - 1].tile.id}")
+    Kit.set_window_frame(a.window, Rect { x: x, y: y, w: f.w, h: f.h }, 1u8)
+}
+
+/// The middle of the first remote tile.
+fn remote_middle(a: App) -> Option<porte.map.Point> {
+    for one in a.shown {
+        let at = one.tile.at
+        if porte.view.is_remote(one.tile.id) { return .Some(porte.map.Point { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 }) }
+    }
+    .None
+}
+
+fn self_test(mut a: App) needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
+    // One step every three seconds.
+    if a.ticks % 12 != 0 { return }
+    a.test_step = a.test_step + 1
+    match a.test_step {
+        1 => {
+            report(a, "start")
+            Kit.set_content_size(a.window, Size { w: 1600.0, h: 800.0 })
+        }
+        2 => {
+            report(a, "resized")
+            focus_first(mut a)
+        }
+        3 => {
+            report(a, "focused")
+            send(mut a, .Back)
+        }
+        4 => {
+            report(a, "back")
+            Kit.full_screen(a.window, 0)
+        }
+        6 => {
+            report(a, "fullscreen")
+            focus_first(mut a)
+        }
+        7 => {
+            report(a, "fullscreen-focused")
+            send(mut a, .Back)
+            Kit.full_screen(a.window, 0)
+        }
+        9 => {
+            report(a, "windowed")
+            send(mut a, .Key { code: 99 })
+        }
+        10 => {
+            report(a, "compact")
+            send(mut a, .Key { code: 't' })
+        }
+        11 => {
+            send(mut a, .Key { code: 't' })
+            send(mut a, .Key { code: 99 })
+        }
+        12 => {
+            report(a, "restored")
+            move_to_shown(a)
+        }
+        13 => {
+            report(a, "moved-screen")
+            // This Mac views itself, which drives both ends of a remote screen.
+            if porte.view.attach(porte.link.System.mac(), "loop", porte.link.PORT, a.host.token.clone()) is .Some(made) {
+                a.remotes.push(made)
+            } else {
+                say("SELFTEST remote: FAIL, cannot reach its own port")
+            }
+        }
+        15 => {
+            report(a, "remote")
+            if remote_middle(a) is .Some(at) {
+                send(mut a, .Focus { at: at })
+            } else {
+                say("SELFTEST remote tile: FAIL, none appeared")
+            }
+        }
+        17 => {
+            report(a, "remote-focused")
+            if remote_middle(a) is .Some(at) { send(mut a, .Click { at: at }) }
+        }
+        18 => {
+            say("SELFTEST control: ${if a.state.controlling != 0 { "PASS" } else { "FAIL" }}")
+            // Only while controlling: otherwise this would move the pointer.
+            if a.state.controlling != 0 {
+                come_back(mut a)
+                say("SELFTEST control ended: ${if a.state.controlling == 0 { "PASS" } else { "FAIL" }}")
+            }
+            a.done = true
+        }
+        _ => {}
+    }
+}
+
+fn menus(ns_app: Obj) needs { Rt, Kit } {
+    let bar = Kit.new(class("NSMenu"))
+    let first = Kit.new(class("NSMenuItem"))
+    let first_menu = Kit.new(class("NSMenu"))
+    let _ = Kit.menu_item(first_menu, ns("Quit Porte"), Rt.sel(porte.link.cstr("terminate:")), ns("q"))
+    Kit.submenu(first, first_menu)
+    Kit.add_item(bar, first)
+    let view = Kit.new(class("NSMenuItem"))
+    let view_menu = Kit.new(class("NSMenu"))
+    Kit.set_title(view_menu, ns("View"))
+    let full = Kit.menu_item(view_menu, ns("Full Screen"), Rt.sel(porte.link.cstr("toggleFullScreen:")), ns("f"))
+    Kit.key_mask(full, 1310720)
+    Kit.submenu(view, view_menu)
+    Kit.add_item(bar, view)
+    Kit.set_menu(ns_app, bar)
+}
+
+/// The object ScreenCaptureKit hands frames to, and tells when a stream stops.
+fn output_class() -> Obj needs { Rt } {
+    let .Some(made) = Rt.new_class(class("NSObject"), porte.link.cstr("PorteOutput"), 0) else { return class("PorteOutput") }
+    let _ = Rt.add_method(made, Rt.sel(porte.link.cstr("stream:didOutputSampleBuffer:ofType:")), Rt.frame_imp(), porte.link.cstr("v@:@^vq"))
+    let _ = Rt.add_error_method(made, Rt.sel(porte.link.cstr("stream:didStopWithError:")), Rt.stopped_imp(), porte.link.cstr("v@:@@"))
+    Rt.register(made)
+    made
+}
+
+fn open() -> App needs { Rt, Kit, CG, porte.link.Net } {
+    let ns_app = app()
+    let _ = Kit.policy(ns_app, 0i64)
+    menus(ns_app)
+    Kit.finish_launching(ns_app)
+    let window = Kit.window_with(Kit.alloc(class("NSWindow")), Rect { x: 0.0, y: 0.0, w: 1200.0, h: 500.0 }, 15, 2, 0u8)
+    Kit.keep_when_closed(window, 0u8)
+    Kit.set_title(window, ns("Porte"))
+    Kit.window_colour(window, Kit.colour(class("NSColor"), 0.06, 0.07, 0.09, 1.0))
+    Kit.behaviour(window, 128)
+    let view = Kit.content_view(window)
+    Kit.wants_layer(view, 1u8)
+    let root = Kit.layer(view)
+
+    let back = layer("CALayer", root)
+    let line = layer("CALayer", root)
+    let chip = layer("CATextLayer", root)
+    let words = layer("CATextLayer", root)
+    Kit.background(back, colour(28, 36, 56, 1.0))
+    Kit.background(line, colour(91, 140, 255, 1.0))
+    Kit.background(chip, colour(91, 140, 255, 1.0))
+    Kit.text(chip, ns("PORTE"))
+    Kit.align(chip, ns("center"))
+    Kit.font_size(chip, 12.0)
+    Kit.font_size(words, 12.0)
+    Kit.foreground(words, colour(225, 230, 240, 1.0))
+    Kit.mouse_moves(window, 1u8)
+    Kit.center(window)
+    Kit.show_window(window, 0)
+    Kit.activate_me(ns_app, 1u8)
+
+    let target = CG.event_target()
+    let kinds = Vec.new<u32>()
+    kinds.push(1801812322u32) // 'keyb'
+    kinds.push(5u32)          // hot key pressed
+    let handler = 0u64
+    let _ = CG.install(target, Rt.hotkey_imp(), 1, kinds, 0, mut handler)
+    let key = 0u64
+    // Control+Option+P.
+    let status = CG.hotkey(35u32, 6144u32, HotKeyId { signature: 1886351988u32, id: 1u32 }, target, 0u32, mut key)
+    say("return shortcut status $status")
+
+    let allowed = CG.allowed() != 0u8
+    say("screen recording allowed: $allowed")
+    if !allowed { let _ = CG.request() }
+    App {
+        window: window,
+        root: root,
+        bar: Bar { back: back, line: line, chip: chip, words: words },
+        output_class: output_class(),
+        state: porte.core.State.new(),
+        shown: Vec.new<Shown>(),
+        host: porte.share.open(porte.link.System.mac()),
+        hosted: Vec.new<Hosted>(),
+        mouse: Mouse.new(),
+        remotes: Vec.new<porte.view.Remote>(),
+    }
+}
+
+fn run(mut a: App) needs { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.BlockRuntime } {
+    let testing = Kit.lookup(Kit.environment(Kit.process_info(class("NSProcessInfo"))), ns("PORTE_SELFTEST")) is .Some(_)
+    let mode = ns("kCFRunLoopDefaultMode")
+    let ns_app = app()
+    arrange(mut a)
+    a.remotes = porte.view.connect(porte.link.System.mac())
+    loop {
+        if a.done { break }
+        let pool = Rt.pool()
+        // Connections are looked at between events, often while one is open.
+        let wait = if connected(a) { 0.008 } else { 0.25 }
+        if Kit.next_event(ns_app, 18446744073709551615, Kit.date_in(class("NSDate"), wait), mode, 1u8) is .Some(event) {
+            if !hear(mut a, event) { Kit.send_event(ns_app, event) }
+        }
+        service(mut a)
+        if CG.now() - a.watched_at >= 0.25 {
+            a.watched_at = CG.now()
+            a.ticks = a.ticks + 1
+            watch(mut a)
+            if testing { self_test(mut a) }
+        }
+        Rt.drain(pool)
+    }
+    for one in a.shown { stop(one) }
+    for one in a.hosted { stop_hosted(one) }
+    for i in 0..a.remotes.len() { porte.view.drop(mut a.remotes[i]) }
+}
+
+pub fn main() -> u8 {
+    provide { Rt, Kit, CG, porte.link.Net, objc.BlockSys, objc.DarwinBlockRuntime } {
+        let pool = Rt.pool()
+        let a = open()
+        Rt.drain(pool)
+        run(mut a)
+        0u8
+    }
+}

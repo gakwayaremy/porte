@@ -1,0 +1,77 @@
+namespace porte.map
+
+// All coordinates are points with the origin at the top left, both in the
+// viewer and in the global display space.
+@derive(Copy)
+pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+@derive(Copy)
+pub struct Point { pub x: f64, pub y: f64 }
+
+/// Columns for `count` tiles: the smallest square that holds them.
+pub fn columns(count: u64) -> u64 {
+    loop (c: u64 = 1) {
+        if c * c >= count { break c }
+        continue(c + 1)
+    }
+}
+
+/// The grid cell for tile `index` of `count` in a view.
+pub fn cell(view_w: f64, view_h: f64, count: u64, index: u64, gap: f64) -> Rect {
+    let across = columns(count)
+    let down = (count + across - 1) / across
+    let w = (view_w - gap * (across + 1).to_f64()) / across.to_f64()
+    let h = (view_h - gap * (down + 1).to_f64()) / down.to_f64()
+    Rect {
+        x: gap + (index % across).to_f64() * (w + gap),
+        y: gap + (index / across).to_f64() * (h + gap),
+        w: w,
+        h: h,
+    }
+}
+
+/// The largest rect with the shape of `w` x `h` centred in `outer`, so a tile
+/// is exactly the picture and has no black bars to click on.
+pub fn fit(outer: Rect, w: f64, h: f64) -> Rect {
+    let by_width = outer.w / w
+    let by_height = outer.h / h
+    let scale = if by_width < by_height { by_width } else { by_height }
+    let fw = w * scale
+    let fh = h * scale
+    Rect { x: outer.x + (outer.w - fw) / 2.0, y: outer.y + (outer.h - fh) / 2.0, w: fw, h: fh }
+}
+
+/// Where on the real display a click in a tile lands, or `.None` outside it.
+pub fn jump(tile: Rect, display: Rect, at: Point) -> Option<Point> {
+    if at.x < tile.x || at.y < tile.y || at.x >= tile.x + tile.w || at.y >= tile.y + tile.h {
+        return .None
+    }
+    let u = (at.x - tile.x) / tile.w
+    let v = (at.y - tile.y) / tile.h
+    .Some(Point { x: display.x + u * display.w, y: display.y + v * display.h })
+}
+
+/// Puts a rect on whole device pixels. A tile that starts between two pixels is
+/// resampled by the compositor and looks soft.
+pub fn snap(r: Rect, scale: f64) -> Rect {
+    Rect { x: whole(r.x, scale), y: whole(r.y, scale), w: whole(r.w, scale), h: whole(r.h, scale) }
+}
+
+// Never negative here, so truncating is rounding down.
+fn whole(points: f64, scale: f64) -> f64 {
+    if points <= 0.0 { return 0.0 }
+    (points * scale + 0.001).to_u64().to_f64() / scale
+}
+
+/// Pixels to capture along one side: what the tile can show, and never more
+/// than the display has.
+pub fn pixels(points: f64, scale: f64, native: u64) -> u64 {
+    let shown = (points * scale + 0.5).to_u64()
+    if shown < native { shown } else { native }
+}
+
+/// The focus after a right click on `clicked`: focusing the focused display
+/// goes back to all of them. 0 means all.
+pub fn toggle(focused: u64, clicked: u64) -> u64 {
+    if focused == clicked { 0 } else { clicked }
+}

@@ -1,0 +1,24 @@
+namespace porte.keys
+
+test "every mac key code comes back as itself" {
+    let carried = 0u64
+    for c in 0..128u64 {
+        if keysym(c) is .Some(k) {
+            assert code(k) == Option.Some(c)
+            assert keysym(c) == Option.Some(k)
+            carried = carried + 1
+        }
+    }
+    assert carried == 102
+}
+
+test "the names X uses for letters, arrows and modifiers" {
+    assert keysym(0) == Option.Some(97u64)
+    assert code(65361) == Option.Some(123u64)
+    assert code(65362) == Option.Some(126u64)
+    assert code(65027) == Option.Some(61u64)
+    assert keysym(55) == Option.Some(65515u64)
+    assert flag(65515) == 1048576
+    assert flag(97) == 0
+    assert code(12345) is .None
+}

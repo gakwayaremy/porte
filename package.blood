@@ -1,0 +1,13 @@
+Package {
+    name: "porte"
+    version: "0.0.29"
+    entry: "porte.linux.main"
+    toolchain: "0.0.27"
+    deps: [Dep { name: "objc", source: .Blood, allow_ffi: true }]
+    ffi: Ffi {
+        // The Mac entry calls Objective-C selectors by name, so any symbol.
+        symbols: ["*"]
+        linux: Link { libs: ["Xrandr", "Xrender", "Xdamage", "Xtst", "X11"] }
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreMedia", "CoreVideo", "IOSurface", "QuartzCore", "ScreenCaptureKit"] }
+    }
+}

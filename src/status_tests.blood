@@ -1,0 +1,26 @@
+namespace porte.status
+
+test "the bar names the number keys there are" {
+    assert line(1, true, false, false, false, false, "Ctrl+Alt+P").starts_with("Click or 1: jump")
+    assert line(3, true, false, false, false, false, "Ctrl+Alt+P").starts_with("Click or 1-3: jump")
+}
+
+test "the bar says what is wrong" {
+    assert line(2, false, false, false, false, false, "Ctrl+Alt+P").starts_with("Screen capture is not available")
+    assert line(0, true, false, false, false, false, "Ctrl+Alt+P").starts_with("Connect another display")
+}
+
+test "the bar shows keep on top is on" {
+    assert line(2, true, true, false, false, false, "Ctrl+Alt+P").contains("T: on top (on)")
+}
+
+test "the bar goes away when a local screen is focused or compact" {
+    assert height(0, false, 1200.0) == 28.0
+    assert height(7, false, 1200.0) == 0.0
+    assert height(7, true, 1200.0) == 28.0
+    assert height(0, false, 516.0) == 0.0
+}
+
+test "the bar says when this computer is being viewed" {
+    assert line(2, true, false, false, false, true, "Ctrl+Alt+P").contains("VIEWING THIS COMPUTER")
+}

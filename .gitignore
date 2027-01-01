@@ -1,0 +1,4 @@
+build/
+dist/
+# Working notes that stay off the public repository.
+docs/internal/

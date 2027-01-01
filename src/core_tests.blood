@@ -1,0 +1,119 @@
+namespace porte.core
+
+// The viewer sits on display 1. Display 4 is to its left, 8 above.
+fn screen(id: u64, x: f64, y: f64, here: bool) -> Display {
+    Display { id: id, frame: porte.map.Rect { x: x, y: y, w: 1920.0, h: 1080.0 }, wide: 1920, high: 1080, here: here }
+}
+
+fn world() -> World {
+    let displays = Vec.new<Display>()
+    displays.push(screen(1, 0.0, 0.0, true))
+    displays.push(screen(8, -585.0, -1080.0, false))
+    displays.push(screen(4, -1920.0, 0.0, false))
+    World { view_w: 1200.0, view_h: 500.0, displays: displays }
+}
+
+fn point(x: f64, y: f64) -> porte.map.Point { porte.map.Point { x: x, y: y } }
+
+fn middle(tile: Tile) -> porte.map.Point { point(tile.at.x + tile.at.w / 2.0, tile.at.y + tile.at.h / 2.0) }
+
+test "the viewer's own display is left out and the rest are numbered left to right" {
+    let state = State.new()
+    let tiles = layout(mut state, world())
+    assert tiles.len() == 2
+    assert tiles[0].id == 4 && tiles[0].number == 1
+    assert tiles[1].id == 8 && tiles[1].number == 2
+}
+
+test "a hidden window captures nothing" {
+    let state = State.new()
+    let w = world()
+    let _ = handle(mut state, .Visible { on: false }, w, Vec.new<Tile>())
+    assert layout(mut state, w).len() == 0
+}
+
+test "a click in a tile jumps to that display" {
+    let state = State.new()
+    let w = world()
+    let tiles = layout(mut state, w)
+    let .Jump { to } = handle(mut state, .Click { at: middle(tiles[0]) }, w, tiles) else { assert false; return }
+    assert to.x < 0.0 && to.y > 0.0
+}
+
+test "right click shows one display and back shows them all" {
+    let state = State.new()
+    let w = world()
+    let tiles = layout(mut state, w)
+    let _ = handle(mut state, .Focus { at: middle(tiles[1]) }, w, tiles)
+    let one = layout(mut state, w)
+    assert one.len() == 1 && one[0].id == 8 && one[0].number == 2
+    let _ = handle(mut state, .Back, w, one)
+    assert layout(mut state, w).len() == 2
+}
+
+test "a number key goes back to where the pointer was brought from" {
+    let state = State.new()
+    let w = world()
+    let _ = handle(mut state, .Returned { from: point(-100.0, 20.0) }, w, Vec.new<Tile>())
+    let _ = handle(mut state, .Returned { from: point(-200.0, 30.0) }, w, Vec.new<Tile>())
+    assert state.spots.len() == 1
+    let .Jump { to } = handle(mut state, .Key { code: '1' }, w, Vec.new<Tile>()) else { assert false; return }
+    assert to.x == -200.0 && to.y == 30.0
+}
+
+test "C goes compact and back to the same size" {
+    let state = State.new()
+    let w = world()
+    let .Resize { size } = handle(mut state, .Key { code: 'c' }, w, Vec.new<Tile>()) else { assert false; return }
+    assert size.x == 516.0
+    let .Resize { size: back } = handle(mut state, .Key { code: 'c' }, w, Vec.new<Tile>()) else { assert false; return }
+    assert back.x == 1200.0 && back.y == 500.0
+}
+
+test "T turns keep on top on and off" {
+    let state = State.new()
+    let w = world()
+    assert handle(mut state, .Key { code: 't' }, w, Vec.new<Tile>()) is .OnTop { on: true }
+    assert handle(mut state, .Key { code: 't' }, w, Vec.new<Tile>()) is .OnTop { on: false }
+}
+
+test "moving the window to another display of the same size is noticed" {
+    let before = signature(world())
+    let moved = world()
+    for i in 0..moved.displays.len() {
+        let one = moved.displays[i]
+        moved.displays[i] = Display { id: one.id, frame: one.frame, wide: one.wide, high: one.high, here: one.id == 4 }
+    }
+    assert signature(moved) != before
+}
+
+fn with_remote() -> World {
+    let w = world()
+    w.displays.push(Display { id: 900, frame: porte.map.Rect { x: 5000.0, y: 0.0, w: 1920.0, h: 1080.0 }, wide: 1920, high: 1080, here: false, remote: true })
+    w
+}
+
+test "clicking a remote screen takes control of it and fills the window" {
+    let state = State.new()
+    let w = with_remote()
+    let tiles = layout(mut state, w)
+    assert handle(mut state, .Click { at: middle(tiles[2]) }, w, tiles) is .Control { id: 900 }
+    let now = layout(mut state, w)
+    assert now.len() == 1 && now[0].id == 900
+}
+
+test "the return shortcut gives the mouse and keyboard back" {
+    let state = State.new()
+    let w = with_remote()
+    assert handle(mut state, .Key { code: '3' }, w, Vec.new<Tile>()) is .Control { id: 900 }
+    let _ = handle(mut state, .Returned { from: point(0.0, 0.0) }, w, Vec.new<Tile>())
+    assert state.controlling == 0 && state.focused == 0
+    assert state.spots.len() == 0
+}
+
+test "control ends if the remote screen goes away" {
+    let state = State.new()
+    let _ = handle(mut state, .Key { code: '3' }, with_remote(), Vec.new<Tile>())
+    let _ = layout(mut state, world())
+    assert state.controlling == 0
+}

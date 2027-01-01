@@ -1,0 +1,37 @@
+namespace porte.control
+
+fn left() -> porte.map.Rect { porte.map.Rect { x: -1920.0, y: 0.0, w: 1920.0, h: 1080.0 } }
+fn main_screen() -> porte.map.Rect { porte.map.Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 } }
+
+fn is_at(p: porte.map.Point, x: f64, y: f64) -> bool { p.x == x && p.y == y }
+
+test "a number key lands in the middle the first time" {
+    assert is_at(landing(left(), .None), -960.0, 540.0)
+}
+
+test "a number key returns to where you were" {
+    assert is_at(landing(left(), .Some(porte.map.Point { x: -100.0, y: 20.0 })), -100.0, 20.0)
+}
+
+test "a remembered spot from another display is ignored" {
+    assert is_at(landing(left(), .Some(porte.map.Point { x: 100.0, y: 20.0 })), -960.0, 540.0)
+}
+
+test "number keys run left to right" {
+    assert comes_before(left(), main_screen())
+    assert !comes_before(main_screen(), left())
+    assert !comes_before(left(), left())
+}
+
+test "only 1 to 9 are numbers" {
+    assert number(49) is .Some(0)
+    assert number(57) is .Some(8)
+    assert number(48) is .None
+    assert number(116) is .None
+}
+
+test "compact grows with the number of displays" {
+    assert is_at(compact(1), 264.0, 159.0)
+    assert is_at(compact(2), 516.0, 159.0)
+    assert is_at(compact(4), 516.0, 306.0)
+}

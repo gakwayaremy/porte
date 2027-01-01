@@ -1,0 +1,163 @@
+// A TCP connection that never leaves the machine unless SSH carries it. Linux
+// and macOS; the only difference is the first two bytes of an address.
+namespace porte.link
+
+pub extern service Net {
+    fn socket(family: i32, kind: i32, protocol: i32) -> i32 = "socket"
+    fn setsockopt(fd: i32, level: i32, name: i32, @ptr value: [i32], size: u32) -> i32 = "setsockopt"
+    fn bind(fd: i32, @ptr address: [u8], size: u32) -> i32 = "bind"
+    fn listen(fd: i32, backlog: i32) -> i32 = "listen"
+    fn accept(fd: i32, address: u64, size: u64) -> i32 = "accept"
+    fn connect(fd: i32, @ptr address: [u8], size: u32) -> i32 = "connect"
+    fn send(fd: i32, @ptr data: [u8], size: u64, flags: i32) -> i64 = "send"
+    fn recv(fd: i32, @ptr mut data: [u8], size: u64, flags: i32) -> i64 = "recv"
+    fn close(fd: i32) -> i32 = "close"
+    fn kill(pid: i32, signal: i32) -> i32 = "kill"
+    fn open(@ptr command: [u8], @ptr mode: [u8]) -> u64 = "popen"
+    fn line(@ptr mut into: [u8], size: i32, file: u64) -> u64 = "fgets"
+    fn done(file: u64) -> i32 = "pclose"
+    /// Pairs of descriptor and events: wanted in the low half, seen above it.
+    fn poll(@ptr mut fds: [i32], count: u64, timeout: i32) -> i32 = "poll"
+    fn write(fd: i32, bytes: [u8]) -> i64 = "write"
+    /// Copies screen pixels out of the system's memory into ours.
+    fn copy(@ptr mut to: [u8], from: u64, size: u64) -> u64 = "memcpy"
+}
+
+pub const PORT: u64 = 47900
+
+/// What differs between the two systems. `send_flags` asks a send not to raise
+/// a signal and not to wait.
+@derive(Copy)
+pub struct System { pub mac: bool, pub send_flags: i32 }
+
+pub fn System.linux() -> System { System { mac: false, send_flags: 16448i32 } }
+pub fn System.mac() -> System { System { mac: true, send_flags: 524416i32 } }
+
+pub fn say(line: str) needs { Net } { let _ = Net.write(2i32, std.bytes.of_str(line)) }
+
+fn address(system: System, port: u64) -> Vec<u8> {
+    let a = Vec.filled<u8>(16, 0u8)
+    if system.mac {
+        a[0] = 16u8
+        a[1] = 2u8
+    } else {
+        a[0] = 2u8
+    }
+    a[2] = (port >> 8).to_u8()
+    a[3] = (port & 255).to_u8()
+    a[4] = 127u8
+    a[7] = 1u8
+    a
+}
+
+/// A listening socket on 127.0.0.1, or -1 when the port is taken.
+pub fn serve(system: System, port: u64) -> i32 needs { Net } {
+    let fd = Net.socket(2i32, 1i32, 0i32)
+    if fd < 0i32 { return -1i32 }
+    let on = Vec.filled<i32>(1, 1i32)
+    // SO_REUSEADDR
+    let _ = if system.mac { Net.setsockopt(fd, 65535i32, 4i32, on, 4u32) } else { Net.setsockopt(fd, 1i32, 2i32, on, 4u32) }
+    if Net.bind(fd, address(system, port), 16u32) != 0i32 || Net.listen(fd, 1i32) != 0i32 {
+        let _ = Net.close(fd)
+        return -1i32
+    }
+    fd
+}
+
+pub fn dial(system: System, port: u64) -> i32 needs { Net } {
+    let fd = Net.socket(2i32, 1i32, 0i32)
+    if fd < 0i32 { return -1i32 }
+    if Net.connect(fd, address(system, port), 16u32) != 0i32 {
+        let _ = Net.close(fd)
+        return -1i32
+    }
+    fd
+}
+
+/// Bytes waiting for a connection to take them. Nothing here ever waits: two
+/// Portes that show each other would otherwise both block on a full socket.
+pub struct Out {
+    data: Vec<u8>
+    at: u64 = 0
+}
+
+pub fn Out.new() -> Out { Out { data: Vec.new<u8>() } }
+
+pub fn Out.waiting(o: Out) -> bool { o.at < o.data.len() }
+
+/// Sends as much as the connection will take now. A broken one shows up on the
+/// read side.
+pub fn flush(system: System, fd: i32, mut out: Out) needs { Net } {
+    loop {
+        if !out.waiting() { break }
+        let left = out.data.len() - out.at
+        let size = if left > 262144 { 262144 } else { left }
+        let n = Net.send(fd, out.data[out.at..out.at + size], size, system.send_flags)
+        if n <= 0i64 { break }
+        out.at = out.at + n.to_u64()
+    }
+    if out.at > 0 && out.at == out.data.len() {
+        out.data = Vec.new<u8>()
+        out.at = 0
+    }
+}
+
+pub fn queue(system: System, fd: i32, mut out: Out, message: porte.wire.Message) needs { Net } {
+    let data = porte.wire.encode(message)
+    out.data.push_bytes(data[0..data.len()])
+    flush(system, fd, mut out)
+}
+
+/// Adds what has arrived to `pending`. False when the other end has gone. Call
+/// it only when the socket is readable.
+pub fn fill(fd: i32, mut pending: Vec<u8>) -> bool needs { Net } {
+    let chunk = Vec.filled<u8>(262144, 0u8)
+    let n = Net.recv(fd, mut chunk, 262144, 0i32)
+    if n <= 0i64 { return false }
+    pending.push_bytes(chunk[0..n.to_u64()])
+    true
+}
+
+pub fn drop_front(mut pending: Vec<u8>, count: u64) {
+    let rest = Vec.new<u8>()
+    rest.push_bytes(pending[count..pending.len()])
+    pending = rest
+}
+
+/// Only what an SSH destination is made of, so it is safe inside a command.
+pub fn safe_host(name: Vec<u8>) -> bool {
+    if name.len() == 0 || name[0] == 45 { return false }
+    for c in name {
+        let letter = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57)
+        if !(letter || c == 46 || c == 45 || c == 95 || c == 64) { return false }
+    }
+    true
+}
+
+pub fn cstr(s: str) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for b in std.bytes.of_str(s) { out.push(b) }
+    out.push(0u8)
+    out
+}
+
+/// A line from a command, without its newline.
+pub fn read_line(file: u64) -> Vec<u8> needs { Net } {
+    let into = Vec.filled<u8>(512, 0u8)
+    let out = Vec.new<u8>()
+    if Net.line(mut into, 512i32, file) == 0 { return out }
+    for b in into {
+        if b == 0u8 || b == 10u8 || b == 13u8 { break }
+        out.push(b)
+    }
+    out
+}
+
+/// 32 random characters, or nothing when the system will not give them.
+pub fn nonce() -> Vec<u8> needs { Net } {
+    let file = Net.open(cstr("od -An -N16 -tx1 /dev/urandom | tr -d ' \\n'"), cstr("r"))
+    if file == 0 { return Vec.new<u8>() }
+    let got = read_line(file)
+    let _ = Net.done(file)
+    got
+}
